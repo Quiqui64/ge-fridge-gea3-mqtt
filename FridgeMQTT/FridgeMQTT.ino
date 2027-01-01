@@ -1,4 +1,4 @@
-// FridgeMQTT V1.121.55
+// FridgeMQTT V1.121.56
 //
 // GE Profile PVD28BYNIFS - local GEA3 bridge to MQTT / Home
 // Assistant. Replaces the ge_home and smarthq cloud integrations (removed
@@ -120,7 +120,7 @@ static const char* DEVICE_NAME         = "GE Profile Fridge";
 static const char* DEVICE_MANUFACTURER = "GE Appliances";
 // The model as the appliance reports it in ERD 0x0001 - WITH the I.
 static const char* DEVICE_MODEL        = "PVD28BYNIFS (local GEA3 bridge)";
-static const char* DEVICE_SW_VERSION   = "1.121.55";
+static const char* DEVICE_SW_VERSION   = "1.121.56";
 
 // tiny_stream_uart sends exactly ONE byte per gea3.loop() call, so an N-byte
 // packet needs N calls. Burst the stack at least this many times per pass to get
@@ -1352,6 +1352,7 @@ static void bridgeMqttPauseForFlash()
   if(mqttPausedForFlash) return;
   mqttPausedForFlash = true;
   if(!mqtt.connected()) return;
+  armResend(millis());                  // used only if the flash fails (a good one reboots)
   mqtt.disconnect();                    // DISCONNECT packet, then the socket closes
   LOGLN("[OTA] MQTT disconnected for the flash");
 }
@@ -1391,15 +1392,19 @@ static inline void notePubLost() { pubLost++; pubLostMs = millis(); }
 //     because PubSubClient pings after a keepalive of silence and gives up one
 //     keepalive later, so the reply that last proved our writes can be that old.
 // Re-sending a value the broker already had is harmless (retained, same value).
-// Not a periodic republish: only after a real drop (never the clean disconnect
-// for a flash), paced 4 per loop pass, and a slot always holds its topic's
-// latest value, so a re-send never overwrites a newer value.
-// payload[72] since 1.121.29 (was 208): the model text fits (this fridge's is 67
-// characters, HA 12-10; the longest possible is 71); a longer value -
-// diag/last_drop, 100+ - is not kept (sentSkipped) and so is not re-sent after a
-// drop.
+// Not a periodic republish: only after a drop or a flash that failed (nothing proves the
+// last values before it arrived), at most 4 per loop pass and only while the socket has
+// room, and a slot always holds its topic's latest value, so a re-send never overwrites
+// a newer value.
+// payload[72] since 1.121.29 (was 208): every value of this fridge fits but
+// diag/last_drop (100+), which publishLinkInfo() sends again itself. A longer value is
+// not kept (sentSkipped): on other fridges the model text can be (up to 99 characters).
 struct SentValue { uint32_t ms; char topic[48]; char payload[72]; };  // ms 0 = empty
-static const uint8_t  SENT_SLOTS     = 48;     // ~20 topics change per 4 min when steady
+// One slot for EVERY state topic: 208 on 2027-01-01. With 48 (until 1.121.56) a boot or a
+// fresh subscribe dump, which sends all of them, pushed most out again: a door or a
+// temperature lost in a drop just then stayed wrong in HA until it changed. 29.8 KB of RAM
+// (160 KB were free). More than 240 topics: raise it, and the uint8_t indexes with it.
+static const uint8_t  SENT_SLOTS     = 240;
 static const uint32_t SENT_WINDOW_MS = 2UL * MQTT_KEEPALIVE_S * 1000UL;
 static SentValue sentRing[SENT_SLOTS];
 static uint32_t  sentSkipped = 0;      // too long for a slot - not re-sendable (logged)
@@ -4869,9 +4874,11 @@ static uint32_t silentAtDropMs = 0;   // time since the broker last replied, at 
 static int16_t  lastRssiSeen = 0;
 static char     apSeen[18]   = "?";   // BSSID, sampled with RSSI
 static char     apAtDrop[18] = "?";
+// Set by mqttConnect() too: a connection that comes up and dies inside one loop() pass was
+// not seen as a drop before 1.121.56, so nothing was re-sent for it.
+static bool     mqttWasUp = false;
 static void trackMqttDrop()
 {
-  static bool     wasUp = false;
   static uint32_t lastRssiMs = 0;
   bool up = bridgeMqttConnected();
   uint32_t now = millis();
@@ -4885,10 +4892,10 @@ static void trackMqttDrop()
     if(b) snprintf(apSeen, sizeof(apSeen), "%02X:%02X:%02X:%02X:%02X:%02X",
                    b[0], b[1], b[2], b[3], b[4], b[5]);
   }
-  if(wasUp && !up && mqttPausedForFlash) {
+  if(mqttWasUp && !up && mqttPausedForFlash) {
     LOGLN("[MQTT] deliberate disconnect (flash) - not a drop");
   }
-  else if(wasUp && !up) {
+  else if(mqttWasUp && !up) {
     dropAtMs   = now ? now : 1;
     // How long the broker had been silent ("offline" counts only from this
     // moment), and arm the re-send of everything published since before its
@@ -4917,7 +4924,7 @@ static void trackMqttDrop()
                bridgeMqttState());
     LOG("[MQTT] DROP: %s, RSSI %d, AP %s\n", dropWhy, (int)rssiAtDrop, apAtDrop);
   }
-  wasUp = up;
+  mqttWasUp = up;
 }
 
 
@@ -4942,9 +4949,8 @@ static const char* widthName(wifi_second_chan_t s)
 // SENT AGAIN AFTER EVERY CONNECT (1.121.55), changed or not. These values describe a
 // drop, so they are written just when the link is bad: a "1" written into a connection
 // that then died counted as sent, and nothing repeated it (01-01 15:48: 3 drops, HA kept
-// 0). The re-send ring does not cover them: last_drop is too long for a slot, a boot
-// pushes the counters out, and a failed flash ends in a deliberate disconnect. Same value
-// again = no change in HA; not periodic.
+// 0). The re-send ring did not cover them then, and never holds last_drop (too long
+// for a slot). Same value again = no change in HA; not periodic.
 static bool linkInfoStale = false;         // set by mqttConnect()
 static void publishLinkInfo()
 {
@@ -4972,13 +4978,14 @@ static void publishLinkInfo()
 }
 
 // The re-send armed by trackMqttDrop() - see RE-SEND AFTER A DROP. 4 values per
-// loop pass, so it can never become a burst. If the link drops again part-way,
+// loop pass and only while the socket has room, so it cannot stall a slow link. If the link drops again part-way,
 // resendIdx stays put and armResend() keeps the earlier window start.
 static void pumpResend()
 {
   if(!resendPending || !bridgeMqttConnected() || pubBackoffActive()) return;
   for(uint8_t sent = 0; resendIdx < SENT_SLOTS && sent < 4; resendIdx++) {
     if(!inResendWindow(resendIdx)) continue;
+    if(!mqttHasRoom()) return;                    // a slow link: go on next pass
     SentValue& v = sentRing[resendIdx];
     if(!publishRaw(v.topic, v.payload)) return;   // failed: resume here later
     sent++;
@@ -5027,6 +5034,7 @@ static void mqttConnect()
   if(mqttEverConnected && (!mqttPausedForFlash || dropAtMs)) mqttReconnects++;
   mqttEverConnected = true;
   mqttPausedForFlash = false;
+  mqttWasUp = true;
 
   discoveryResume();   // continue a discovery pass the drop cut short
 
