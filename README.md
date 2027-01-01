@@ -23,7 +23,10 @@ About 210 entities appear through MQTT discovery.
 ## Hardware
 
 - FirstBuild / GE [Home Assistant adapter](https://github.com/geappliances/home-assistant-adapter)
+  ([sold by FirstBuild](https://firstbuild.com/inventions/home-assistant-adapter/))
   with a [Seeed XIAO ESP32-C3](https://wiki.seeedstudio.com/XIAO_ESP32C3_Getting_Started/).
+- The adapter was sold out at FirstBuild on 2027-01-01. GE's repository above has the schematic and the
+  board files, for anyone who wants to have one made.
 - It plugs into the fridge's RJ-45 service port. On this model that is behind the top front hinge cover.
 - GEA3 bus: 230400 baud, TX = GPIO21, RX = GPIO20.
 
@@ -48,11 +51,15 @@ the board on a network you trust.
 |---|---|
 | `home-assistant/fridge_health.yaml` | package: health sensors, running share, defrost tracking |
 | `home-assistant/fridge_fault_log.yaml` | package: decodes the fridge's fault log |
+| `home-assistant/fridge_automations.yaml` | package: the two automations that fill the fault log. Needed by the file above |
 | `home-assistant/fridge_*_view.yaml` | three dashboard views |
 
 They use the entity IDs a new install should get, worked out from the names in the firmware. That has
 not been tried on a fresh Home Assistant, so check the IDs if something shows as missing. The "normal"
-ranges are from one fridge in one kitchen; yours will differ.
+ranges, and the dates in the notes, are from one fridge in one kitchen; yours will differ.
+
+Times of faults older than your install are estimates, marked `~`, and can be off by up to an hour or more
+if the fridge has been without power. No phone alerts are included.
 
 The fault table covers the codes described here in plain words. For the rest, see the fault list in
 navybean-firmware, linked below.
@@ -80,8 +87,8 @@ This project stands on other people's work. Thank you to everyone below.
 | [geappliances/public-appliance-api-documentation](https://github.com/geappliances/public-appliance-api-documentation) | the official names and formats of the values | BSD-3-Clause |
 | [geappliances/arduino-gea3](https://github.com/geappliances/arduino-gea3) | the GEA3 library (a changed copy is included here) | BSD-3-Clause |
 | [geappliances/tiny-gea-api](https://github.com/geappliances/tiny-gea-api) | the protocol code underneath it | BSD-3-Clause |
-| [geappliances/home-assistant-bridge](https://github.com/geappliances/home-assistant-bridge) and [home-assistant-examples](https://github.com/geappliances/home-assistant-examples) | GE's own bridge and examples | BSD-3-Clause |
-| [doitaljosh](https://github.com/doitaljosh) | [navybean-firmware](https://github.com/doitaljosh/navybean-firmware), which explained the service values and fault codes, and a [fork](https://github.com/doitaljosh/public-appliance-api-documentation) that kept GE's 2025 names available | none stated / BSD-3-Clause |
+| [geappliances/home-assistant-bridge](https://github.com/geappliances/home-assistant-bridge) and [home-assistant-examples](https://github.com/geappliances/home-assistant-examples) | GE's own bridge and examples. The fridge example came from [adamaze](https://github.com/adamaze) | BSD-3-Clause |
+| [doitaljosh](https://github.com/doitaljosh) | [navybean-firmware](https://github.com/doitaljosh/navybean-firmware), which explained the service values and fault codes, and a [fork](https://github.com/doitaljosh/public-appliance-api-documentation) that kept GE's 2025 names available | [no licence granted](https://github.com/doitaljosh/navybean-firmware/blob/main/LICENSING.md) / BSD-3-Clause |
 | [simbaja](https://github.com/simbaja) | [gehome](https://github.com/simbaja/gehome) and [ha_gehome](https://github.com/simbaja/ha_gehome), the long-running GE integration | MIT |
 | [mguaylam/esphome-gea](https://github.com/mguaylam/esphome-gea) | GE appliances in ESPHome | MIT |
 | [joshualongenecker/home-assistant-bridge-esphome](https://github.com/joshualongenecker/home-assistant-bridge-esphome) | GE's bridge for ESPHome | BSD-3-Clause |

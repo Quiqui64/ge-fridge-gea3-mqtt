@@ -28,8 +28,8 @@ template:
           live: "{{ trigger.id == 'watch' }}"
           recs: "{{ state_attr('sensor.fridge_faults_active', 'records') | default({}, true) }}"
           old: "{{ recs.get(slot) }}"
-          anchor_min: "{{ state_attr('sensor.fridge_faults_active', 'anchor_minute') | default(481822, true) | int }}"
-          anchor_ts: "{{ state_attr('sensor.fridge_faults_active', 'anchor_time') | default('2026-11-14T21:59:33+00:00', true) }}"
+          anchor_min: "{{ state_attr('sensor.fridge_faults_active', 'anchor_minute') | default(states('sensor.ge_profile_fridge_fridge_powered_hours') | float(0) * 60 + 30, true) | int }}"
+          anchor_ts: "{{ state_attr('sensor.fridge_faults_active', 'anchor_time') | default(now().isoformat(), true) }}"
           is_set: >-
             {{ live and active and (old is none or old.count < count or not old.active
                                     or old.code != code) }}

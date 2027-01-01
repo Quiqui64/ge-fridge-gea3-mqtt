@@ -765,8 +765,10 @@ static size_t   svcPollIndex = 0;
 //                   (12-21: 1,299 values checked)
 //   (FC5C left this list in 1.121.36: it is the entity ERD_DISP_WATER, which
 //   HA's flow sensor reads since 2026-11-21)
-//   140C, E103-E113 the fault log, 15 records [compressor run, board minute, code,
-//                   count, ..] and its count; HA decodes it (fridge_fault_log.yaml)
+//   140C            counts AutoFills that ended with no water level change (F0737): 11 of 11
+//                   steps in the 30 days to 01-01 came in the same second
+//   E103, E105-E113 the fault log, 15 records [compressor run, board minute, code,
+//                   count, ..]; HA decodes it (fridge_fault_log.yaml)
 //   1298-129D       1298 / 129A count defrosts, 1299 the fresh-food abnormal ones
 //                   (0 -> 1 on 12-16); the other three read 0
 //   12F3-12FC       12F5 counts the fresh-food heater's minutes, 12F3 is the fresh-
@@ -1890,7 +1892,7 @@ static void sendAllDiscovery()
   disc("sensor", "energy", "Cumulative Energy", "energy",
        "energy", "Wh", "total_increasing");
 
-  // No fault entities here: the fault log (0x140C, 0xE103-0xE113) goes out through
+  // No fault entities here: the fault log (0xE103-0xE113) goes out through
   // the change watch and HA decodes it (packages/fridge_fault_log.yaml).
 
   //  alerts 

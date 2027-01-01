@@ -11,6 +11,9 @@ Built with the Arduino IDE / arduino-cli, esp32 core 3.3.12, board `XIAO_ESP32C3
 | PubSubClient | 2.8 | Library Manager |
 | ArduinoJson | 7.4.3 | Library Manager |
 
+Checked against the sources on 2027-01-01. Newer versions exist of `tiny` (bug fixes of 2026-12-22, in
+parts this firmware does not use) and of the esp32 core (3.3.13 and 4.0.0). They have not been tried here.
+
 ## Installing the three GE / tiny libraries by hand
 
 They are not laid out for the Arduino IDE, so for each one in your `libraries` folder:

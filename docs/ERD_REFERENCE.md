@@ -6,7 +6,8 @@ uses on a PVD28BYNIFS (main board `0xC0`), what GE calls each and how it was che
 "GE now" = in GE's current public definitions. "GE 2025" = only in the 2025 version
 (GE removed it later; the fork in the README still has it). "unnamed" = no public name
 was found; the meaning was measured on one fridge. Ops: r read, w write, p publish, s subscribe.
-GE's names and descriptions come from public-appliance-api-documentation (BSD-3-Clause, GE Appliances).
+GE's names and descriptions come from public-appliance-api-documentation (BSD-3-Clause, GE Appliances),
+checked row by row on 2027-01-01 against its version of 2026-12-16.
 
 **Do not scan unknown addresses.** Reading through F340-F4FF restarted this fridge's main board four times.
 
@@ -113,7 +114,7 @@ GE's names and descriptions come from public-appliance-api-documentation (BSD-3-
 | 0x12B6 |  | Fresh Food Shift (Degrees Fx100) | GE 2025 | r/p/s | Used to report the fresh food shift value in degrees Fx100 |
 | 0x12D0 | Turbo Cool Cycles | Turbo Cool Cycles Count | GE now | r/p/s | The number of turbo cool cycles that have been run over the lifetime of the unit. |
 | 0x12D1 | Turbo Freeze Cycles | Turbo Freeze Cycles Count | GE now | r/p/s | The number of turbo freeze cycles that have been run over the lifetime of the unit. |
-| 0x12DE | Ice Refill Size, Ice Refill Time | Ice Maker 1 Water Valve Resolved Vote | GE 2025 | p/s | Reports the current ice maker 1 water valve vote. |
+| 0x12DE | Ice Refill Size, Ice Refill Time | Ice Maker 1 Water Valve Resolved Vote | GE 2025 | r/p/s | Reports the current ice maker 1 water valve vote. |
 | 0x12F1 | drawer_thermistor |  | unnamed |  | Service Mode test 32 (drawer thermistor) matched on the panel in two sessions |
 | 0x12F2 |  |  | unnamed |  | Service Mode test 37 (ice box thermistor) match |
 | 0x12F4 | 0x12F4 on/off |  | unnamed |  | Measured: fresh-food defrost heater flag; on 2-3 s after stage 3, off when the FF coil passes 44 F (2 of 2; guide 31-9326 p.22) |
@@ -205,3 +206,19 @@ The names were found through doitaljosh/navybean-firmware.
 | 102B | Save Energy Info Indicator | hourly "cloud, save energy data" pulse | 248 |
 | 1237 | Water Filter Remaining Usage | percent + days left | 4 |
 | 0703 | Program Counter of Last Failed Assertion | board firmware assertion; reads 0 | 0 |
+
+## Watched for changes, no public name
+
+The bridge reports a change in any of these on the "Unnamed ERD Change" sensor. What is known was measured here.
+
+| ERD | What is known |
+|---|---|
+| 0xF130 | flags: compressor running, ice bucket full, freezer target lowered to make ice |
+| 0xE103, 0xE105-0xE113 | the fault log, see [FAULT_AND_RUN_HISTORY.md](FAULT_AND_RUN_HISTORY.md) |
+| 0x140C | counts AutoFills that ended with no water level change (fault F0737): 11 of 11 steps in 30 days came in the same second |
+| 0x1298, 0x129A | count defrosts |
+| 0x1299 | counts abnormal fresh-food defrosts |
+| 0x12F3 | abnormal fresh-food defrost flag (seen once) |
+| 0x12F5 | minutes the fresh-food defrost heater has run |
+| 0x129B-0x129D, 0x12F6-0x12FC | always 0 so far |
+| 0x125E, 0x126B, 0x126C, 0x128D, 0x12A4, 0x1400, 0x1401, 0x1405, 0x1406, 0x1416 | unknown; constant or nearly so |

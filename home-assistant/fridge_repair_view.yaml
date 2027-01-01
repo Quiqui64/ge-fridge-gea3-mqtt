@@ -41,7 +41,7 @@
               | Freezer coil low, 24 h | {{ mark('sensor.fridge_freezer_coil_low_24h', num('sensor.fridge_freezer_coil_low_24h') | float <= -14) }} {{ f('sensor.fridge_freezer_coil_low_24h', 1) }} °F | −16.1 to −19.2 °F |
               | Fresh food coil low, 24 h | {{ mark('sensor.fridge_fresh_food_coil_low_24h', num('sensor.fridge_fresh_food_coil_low_24h') | float <= 12) }} {{ f('sensor.fridge_fresh_food_coil_low_24h', 1) }} °F | 6.1–8.9 °F |
               | Condenser fan | {{ '⚠️ stopped while the compressor runs' if is_state('binary_sensor.fridge_condenser_fan_stopped', 'on') else '✅' }} {{ f(p ~ 'condenser_fan_speed') }} rpm | ~1190 rpm whenever the compressor runs |
-              | Freezer fan | {{ '⚠️ stopped while the compressor runs' if is_state('binary_sensor.fridge_ice_box_fan_stopped', 'on') else '✅' }} {{ f(p ~ 'freezer_fan_speed') }} rpm | 1700–2000 rpm cooling the freezer (1500 in fresh-food mode); off with the compressor, in defrost, with the freezer drawer open |
+              | Freezer fan | {{ '⚠️ stopped while the compressor runs' if is_state('binary_sensor.fridge_freezer_fan_stopped', 'on') else '✅' }} {{ f(p ~ 'freezer_fan_speed') }} rpm | 1700–2000 rpm cooling the freezer (1500 in fresh-food mode); off with the compressor, in defrost, with the freezer drawer open |
               | Last defrost | {{ ('✅' if ago < 168 else '⚠️') if ago is not none }} {{ ago if ago is not none else '—' }} h ago{{ ', ' ~ gap ~ ' h after the one before' if gap is not none }} | every 28.7–69.3 h; 18.9 h on 12-17 after GE's forced re-defrost |
               | Defrost heaters | {{ (('⚠️ GE judged it abnormal;' if states('sensor.ge_profile_fridge_defrost_clock_target') | float(4320) < 4320 else ('✅' if fzh <= 35 else '⚠️')) ~ ' freezer ' ~ fzh ~ ' min') if fzh is number else 'freezer — (heating now, or not measured)' }}, fresh food coil to 40 °F {{ (state_attr('sensor.fridge_last_defrost', 'ff_thaw_min') ~ ' min') if state_attr('sensor.fridge_last_defrost', 'ff_thaw_min') is number else '—' }}, fresh food heater {{ (state_attr('sensor.fridge_last_defrost', 'ff_heater_min') ~ ' min') if state_attr('sensor.fridge_last_defrost', 'ff_heater_min') is number else '—' }} ({{ states(p ~ 'last_defrost_type') }}) | freezer 25–35 min (GE manual 32; up to 34.8 was never judged abnormal); FF to 40 °F 20.5–25.0 min; FF heater 21.8–25.4 min (GE judged 12-16 abnormal when it passed 28; it ran 31.1) |
               | Defrost recovery | {{ mark('sensor.fridge_defrost_recovery_minutes', num('sensor.fridge_defrost_recovery_minutes') | float <= 60) }} {{ f('sensor.fridge_defrost_recovery_minutes') }} min from the defrost's end to within 5 °F of the setting | 21–28 min (40 on 10-31) |
@@ -87,7 +87,7 @@
               {%- set e = 'sensor.fridge_faults_active' -%}
               {%- set recs = (state_attr(e, 'records') or {}).values() | sort(attribute='minute', reverse=true) -%}
               {%- set rd = state_attr(e, 'last_read') | as_datetime(none) -%}
-              The main board's own fault list, the same one a GE technician reads in Service Mode test 00 (text from GE's service guide 31-9326 and GE's SmartHQ Service fault list for this model). **{{ states(e) }} active**, {{ recs | count }} stored; full read from the bus {{ (rd | as_local).strftime('%d %b %H:%M') if rd else 'not yet' }}. A ~ time is estimated from the board's minute counter; the others were timed as they happened. A new fault sends a phone alert, except AutoFill and dispenser codes (0700, 0721, 0722, 0737-0740).
+              The main board's own fault list, the same one a GE technician reads in Service Mode test 00 (text based on GE's service guide 31-9326). **{{ states(e) }} active**, {{ recs | count }} stored; full read from the bus {{ (rd | as_local).strftime('%d %b %H:%M') if rd else 'not yet' }}. A ~ time is estimated from the board's minute counter; the others were timed as they happened.
 
               | Code | Fault | Times | Last | Now |
               |---|---|---|---|---|
@@ -165,7 +165,7 @@
             entity: sensor.ge_profile_fridge_freezer_fan_speed
             name: Freezer fan
           - type: tile
-            entity: binary_sensor.fridge_ice_box_fan_stopped
+            entity: binary_sensor.fridge_freezer_fan_stopped
             name: Freezer fan stopped
           - type: tile
             entity: sensor.ge_profile_fridge_service_ff_evap_fan_actual_rpm

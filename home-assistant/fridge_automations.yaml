@@ -1,0 +1,78 @@
+automation:
+- id: fridge_fault_log_resync
+  alias: Fridge - read fault log after bridge boot / HA start
+  triggers:
+  - trigger: state
+    entity_id: binary_sensor.ge_profile_fridge_bridge_subscription_active
+    to: 'on'
+    for: '00:01:00'
+  - trigger: homeassistant
+    event: start
+  - trigger: state
+    entity_id: sensor.ge_profile_fridge_bridge_boot_count
+    not_from:
+    - unavailable
+    - unknown
+    not_to:
+    - unavailable
+    - unknown
+    id: bridge_boot
+  conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.id != 'bridge_boot'
+         or (trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state | is_number and trigger.to_state.state | is_number
+             and trigger.to_state.state | int > trigger.from_state.state | int) }}
+  actions:
+  - delay: '{{ ''00:02:00'' if trigger.id == ''bridge_boot'' else ''00:00:30'' }}'
+  - condition: state
+    entity_id: binary_sensor.ge_profile_fridge_bridge_subscription_active
+    state: 'on'
+  - action: script.fridge_read_fault_log
+  mode: single
+  max_exceeded: silent
+  description: Fills the fault table after Home Assistant or the bridge starts.
+- id: fridge_fault_snapshot
+  alias: Fridge - read the snapshot of a new fault
+  description: >-
+    When the fridge writes a fault it also stores what every sensor read at that moment. This asks for
+    that snapshot once.
+  triggers:
+  - trigger: state
+    entity_id: sensor.fridge_faults_active
+    attribute: last_event
+  conditions:
+  - condition: template
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.from_state.state not in ['unavailable', 'unknown']
+         and trigger.to_state.attributes.last_event is mapping
+         and trigger.to_state.attributes.last_event.kind == 'set'
+         and trigger.to_state.attributes.last_event
+             != trigger.from_state.attributes.last_event | default(none)
+         and now() - as_datetime(trigger.to_state.attributes.last_event.at, now())
+             < timedelta(minutes=5) }}
+  actions:
+  - variables:
+      snap_erd: '{{ ''%04X'' | format(trigger.to_state.attributes.last_event.slot | int(0, base=16) +
+        15) }}'
+  - delay: '00:00:03'
+  - repeat:
+      sequence:
+      - action: mqtt.publish
+        data:
+          topic: fridge/cmd/erd_read
+          payload: '{{ snap_erd }}'
+      - wait_for_trigger:
+        - trigger: mqtt
+          topic: fridge/diag/erd_found
+        timeout: '00:00:04'
+        continue_on_timeout: true
+      until:
+      - condition: template
+        value_template: >-
+          {{ repeat.index >= 3 or (wait.trigger is not none and (wait.trigger.payload | string)[0:4] ==
+          snap_erd and 'FAIL' not in wait.trigger.payload | string) }}
+  mode: queued
+  max: 10

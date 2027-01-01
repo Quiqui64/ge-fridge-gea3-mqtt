@@ -413,6 +413,10 @@ template:
 
     binary_sensor:
 
+      - name: Fridge Bridge Online
+        unique_id: fridge_bridge_online
+        device_class: connectivity
+        state: "{{ not is_state('sensor.ge_profile_fridge_fresh_food_temperature', 'unavailable') }}"
       - name: Fridge Condenser Fan Stopped
         unique_id: fridge_condenser_fan_stopped
         device_class: problem
