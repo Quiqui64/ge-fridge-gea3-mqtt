@@ -5288,7 +5288,7 @@ void setup()
   WiFi.setHostname(HOSTNAME);
   WiFi.mode(WIFI_STA);
   // WiFi MODEM SLEEP OFF, at every boot, unconditionally.
-  // Brownouts are tracked in Fridge/BROWNOUT_FACTS.md; the one firmware measure
+  // Brownouts: see docs/POWER_AND_BROWNOUTS.md; the one firmware measure
   // is the saved TX power applied before the scan, below (1.121.39).
   WiFi.setSleep(false);
   LOGLN("[BOOT] WiFi power save OFF (radio always on)");

@@ -32,6 +32,10 @@ About 210 entities appear through MQTT discovery.
 
 **Never connect USB and the fridge cable at the same time.** The fridge powers the adapter.
 
+**Possible power problem.** The adapter's 5 V regulator is rated for 150 mA (200 mA typical), and the ESP32-C3 can
+peak at 335 mA when Wi-Fi transmits. Our adapter has had brownout resets. The link is suspected, not proven.
+Setting **Bridge WiFi Transmit Power** to **15 dBm** has helped. See [docs/POWER_AND_BROWNOUTS.md](docs/POWER_AND_BROWNOUTS.md).
+
 ## Install
 
 1. Install the libraries: [docs/LIBRARIES.md](docs/LIBRARIES.md).
@@ -69,6 +73,7 @@ navybean-firmware, linked below.
 - [docs/ERD_REFERENCE.md](docs/ERD_REFERENCE.md): each value the bridge uses, GE's name for it, and how it was checked.
 - [docs/FAULT_AND_RUN_HISTORY.md](docs/FAULT_AND_RUN_HISTORY.md): a map of the fridge's own history log.
 - [docs/LIBRARIES.md](docs/LIBRARIES.md): libraries and what was changed.
+- [docs/POWER_AND_BROWNOUTS.md](docs/POWER_AND_BROWNOUTS.md): the brownouts, the regulator and ESP32-C3 ratings, and what helped.
 
 ## Be careful with
 
