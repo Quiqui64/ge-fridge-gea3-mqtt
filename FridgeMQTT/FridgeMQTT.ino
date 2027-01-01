@@ -1,4 +1,4 @@
-// FridgeMQTT V1.121.53
+// FridgeMQTT V1.121.54
 //
 // GE Profile PVD28BYNIFS - local GEA3 bridge to MQTT / Home
 // Assistant. Replaces the ge_home and smarthq cloud integrations (removed
@@ -120,7 +120,7 @@ static const char* DEVICE_NAME         = "GE Profile Fridge";
 static const char* DEVICE_MANUFACTURER = "GE Appliances";
 // The model as the appliance reports it in ERD 0x0001 - WITH the I.
 static const char* DEVICE_MODEL        = "PVD28BYNIFS (local GEA3 bridge)";
-static const char* DEVICE_SW_VERSION   = "1.121.53";
+static const char* DEVICE_SW_VERSION   = "1.121.54";
 
 // tiny_stream_uart sends exactly ONE byte per gea3.loop() call, so an N-byte
 // packet needs N calls. Burst the stack at least this many times per pass to get
@@ -1269,18 +1269,16 @@ static bool pubBackoffActive()
 // functions; nothing else touches `mqtt` directly.
 //   bridgeMqttPublish()   the ONLY way to publish
 //   bridgeMqttConnected() the ONLY connection test
-//   bridgeMqttPump()      keep the connection alive; runs NO commands
-//   bridgeMqttService()   pump + run queued commands - main loop only
+//   bridgeMqttService()   keep the connection alive + run queued commands - main loop only
+//   bridgeMqttAsk()       make the broker answer (discovery's proof of delivery)
 // The library callback only copies commands into a queue; bridgeMqttService()
-// runs them from loop(), so a command never runs inside a discovery pass.
+// runs them from loop(), never inside another publish.
 // ============================================================================
 struct BridgeCmd { char topic[96]; char body[48]; uint16_t len; };
 static QueueHandle_t bridgeCmdQ = nullptr;
-// 16 x 146 B = 2.3 KB. A discovery pass pumps mqtt.loop() ~40 times while nothing
-// drains this queue, and PubSubClient sends the PUBACK for each QoS 1 command as
-// soon as our callback returns (PubSubClient.cpp 405-411), so one that does not
-// fit is lost for good (11-20 review A-L3: 8 could
-// be exceeded by a reconnect backlog).
+// 16 x 146 B = 2.3 KB. PubSubClient sends the PUBACK for each QoS 1 command as soon
+// as our callback returns (PubSubClient.cpp 405-411), so one that does not fit is lost
+// for good (11-20 review A-L3: 8 could be exceeded by a reconnect backlog).
 static const UBaseType_t BRIDGE_CMDQ_LEN = 16;
 
 static void bridgeMqttOnMessage(char* topic, byte* payload, unsigned int length)
@@ -1331,7 +1329,8 @@ static bool bridgeMqttPublish(const char* topic, const char* payload, bool retai
   return mqtt.publish(topic, payload, retained);
 }
 static void bridgeMqttDropSocket() { wifiClient.stop(); }
-static void bridgeMqttPump()       { mqtt.loop(); }
+// An UNSUBSCRIBE for a topic we never subscribed: harmless, and always answered.
+static bool bridgeMqttAsk() { return mqtt.unsubscribe("fridge/diag/discovery_sync"); }
 static void bridgeMqttService()
 {
   mqtt.loop();
@@ -1637,29 +1636,51 @@ static bool publishText(const char* sub, const char* value, char* shadow, size_t
 
 // disc() takes plain scalar parameters, not an options struct: the .ino prototype
 // generator puts prototypes above the file's own types.
-// Discovery sends well over a hundred retained configs; discPump() paces them.
 // NO expire_after on any entity: its timer resets only when a message arrives, so
 // on a publish-on-change bridge it would mark healthy, unchanging values
 // unavailable. A dead bridge is covered by the Last Will (~180 s at keepalive 120).
-static uint8_t discBurst = 0;
-// Configs that did not reach the broker in the current pass, so a pass cut short
-// by a stalled socket is never recorded as done ("discver").
-static uint16_t discFailed = 0;
-static uint32_t discLastPassMs = 0;   // when the last discovery pass finished (0 = none yet)
-static void discPump()
+//
+// DISCOVERY GOES OUT ONE CONFIG AT A TIME (1.121.54). It is ~210 retained configs,
+// ~108 KB. Until then it was one blocking burst (4 configs, 40 ms, 4 more): on a slow
+// link the 5.7 KB send buffer stayed full for PUB_STALL_MS, the socket was closed, and
+// the next connect started the burst over (01-01: 4 drops in a row, 135 of 210 stored).
+// Now loop() calls discoveryStep(), which
+//   1. sends ONE config per DISC_STEP_MS, and only when the socket has room: lwIP
+//      reports "writable" from TCP_SNDLOWAT = 2,873 free bytes and the largest config
+//      packet is ~1,200, so the write cannot block;
+//   2. after every DISC_ACK_EVERY configs asks the broker for an answer and waits for it
+//      (bridgeMqttAsk(): the broker handles packets in order, so its UNSUBACK means the
+//      configs before it arrived);
+//   3. after a drop continues from the last answered point, not from the start.
+// The version stamp ("discver") is stored only after the last answer. discoveryWalk()
+// lists every config in a FIXED order: an entity that is left out still takes its number
+// (discSkip()), so a number means the same config in every walk.
+// What counts as the answer is any byte from the broker after the question; a command
+// arriving in that moment would do too. It only matters if the link then drops.
+static const uint32_t DISC_STEP_MS   = 150;   // 210 configs in ~32 s + the answers
+static const uint8_t  DISC_ACK_EVERY = 20;
+static const uint8_t  DISC_MAX_TRIES = 5;     // drops in a row with nothing confirmed
+static bool     discRunning   = false;
+static bool     discAllSent   = false;  // every config is out, the last answer is not in
+static bool     discMaskKnown = false;  // the alert mask was known when this pass began
+static uint16_t discNext      = 0;      // the next config to send
+static uint16_t discConfirmed = 0;      // configs before this one reached the broker
+static uint16_t discCall      = 0;      // position in the current walk
+static bool     discMaySend   = false;  // this walk has not sent its one config yet
+static uint8_t  discSinceAck  = 0;
+static uint32_t discAskedMs   = 0;      // waiting for the broker since (0 = not waiting)
+static uint32_t discStepMs    = 0;
+static uint16_t discBad       = 0;      // configs that could not be built (logged)
+static uint8_t  discTries     = 0;
+static uint16_t discTryMark   = 0;
+
+static bool discTurn()                  // is this the config to send in this walk?
 {
-  // Every 4 configs: service MQTT, feed the watchdog, drain the bus UART, and pause
-  // 40 ms so the WiFi/TCP tasks drain the send buffer (an unpaced first boot sent
-  // 408 messages / 90 KB in under a minute and stalled). Discovery runs on a
-  // version's first boot, its alert-mask pass, the Re-send Discovery button and
-  // the retry after a stalled pass.
-  if(++discBurst >= 4) {
-    discBurst = 0;
-    bridgeMqttPump();
-    esp_task_wdt_reset();
-    busService();                   // keep draining the UART during discovery
-    delay(40);
-  }
+  return discCall++ == discNext && discMaySend;
+}
+static void discSkip()                  // an entity left out keeps its number
+{
+  if(discCall++ == discNext) discNext++;
 }
 
 // TRANSMIT POWER OPTIONS - here so discovery builds the select from them (1.121.42,
@@ -1693,6 +1714,8 @@ static void disc(const char* component,
                  int         minValue    = 0,
                  int         maxValue    = 0)
 {
+  if(!discTurn()) return;
+  discMaySend = false;
   JsonDocument doc;
   char stateTopic[96], uniqueId[64], cmdTopic[96];
   snprintf(uniqueId, sizeof(uniqueId), "%s_%s", DEVICE_IDENTIFIER, objectId);
@@ -1725,7 +1748,7 @@ static void disc(const char* component,
     JsonDocument opts;
     if(deserializeJson(opts, options)) {          // 1.121.42 (12-08 review F7)
       LOG("[DISC] bad options for %s - skipped\n", objectId);
-      discFailed++;
+      discBad++; discNext++;
       return;
     }
     doc["options"] = opts;
@@ -1754,12 +1777,11 @@ static void disc(const char* component,
   // count as delivered. A truncated output fills the buffer (n == sizeof(buf)).
   if(doc.overflowed() || n >= sizeof(buf) - 1) {
     LOG("[DISC] OVERFLOW %s - skipped\n", objectId);   // ArduinoJson is silent
-    // Counted as undelivered, so the pass is not recorded as complete.
-    discFailed++;
+    // Counted, so the pass is not recorded as complete.
+    discBad++; discNext++;
     return;
   }
-  if(!timedPublish(cfg, buf, true)) discFailed++;
-  discPump();
+  if(timedPublish(cfg, buf, true)) { discNext++; discSinceAck++; }   // else: again next step
 }
 
 // An empty retained payload on a config topic is how Home Assistant is told to
@@ -1767,21 +1789,25 @@ static void disc(const char* component,
 // entity Home Assistant already has stays until this runs.
 static void discRemove(const char* component, const char* objectId)
 {
+  if(!discTurn()) return;
+  discMaySend = false;
   char cfg[176];
   snprintf(cfg, sizeof(cfg), "homeassistant/%s/%s/%s/config",
            component, DEVICE_IDENTIFIER, objectId);
-  if(!timedPublish(cfg, "", true)) discFailed++;
-  discPump();
+  if(timedPublish(cfg, "", true)) { discNext++; discSinceAck++; }
 }
 
 // RETIRING AN ENTITY: drop its disc() call AND add one discRemove() line in
-// sendAllDiscovery() for the versions that follow; remove that line once the
+// discoveryWalk() for the versions that follow; remove that line once the
 // broker no longer holds the config. Never reuse a retired object id
 // (CHANGELOG.md, "Retired object ids") - HA may still hold its statistics.
 
-static void sendAllDiscovery()
+// The whole list, in order. Sends at most ONE config per call, the one numbered
+// discNext - see DISCOVERY GOES OUT ONE CONFIG AT A TIME.
+static void discoveryWalk()
 {
-  discFailed = 0;
+  discCall    = 0;
+  discMaySend = true;
 
   // Compartment temperatures 0x105C fresh food / 0x105D freezer, degF x100: the
   // board's own compartment temperature, DISPLAY-GRADE (smoothed like the panel).
@@ -1832,14 +1858,14 @@ static void sendAllDiscovery()
 
   //  doors 
   for(size_t i = 0; i < DOOR_COUNT; i++) {
-    if(!doorPresent[i]) continue;
+    if(!doorPresent[i]) { discSkip(); continue; }
     disc("binary_sensor", DOOR_ERDS[i].oid, DOOR_ERDS[i].name,
          DOOR_ERDS[i].sub, "door");
   }
 
   //  on/off controls and read-only flags 
   for(size_t i = 0; i < ONOFF_COUNT; i++) {
-    if(!onoffPresent[i]) continue;
+    if(!onoffPresent[i]) { discSkip(); continue; }
     const OnOffErd& e = ONOFF_ERDS[i];
     if(e.writable) {
       disc("switch", e.oid, e.name, e.sub, nullptr, nullptr, nullptr,
@@ -1897,24 +1923,23 @@ static void sendAllDiscovery()
 
   //  alerts 
   disc("binary_sensor", "any_alert", "Any Alert", "alert/any", "problem");
-  if(alertsPresent) {
-    for(size_t i = 0; i < ALERT_COUNT; i++) {
-      // The mask is the appliance's own list of the alerts it implements. It
-      // arrives over the bus, so the first pass after boot declares every alert;
-      // onAlerts() re-runs discovery when it lands, and unsupported alerts are
-      // DELETED (an empty retained config), not just skipped.
-      if(alertMaskKnown &&
-         !(alertMask[ALERT_BITS[i].idx] & (1 << ALERT_BITS[i].bit))) {
-        discRemove("binary_sensor", ALERT_BITS[i].oid);
-        continue;
-      }
-      // Alarms are device_class "problem"; notifications that report a normal state
-      // (ice bucket full, temp met, freezer door opened) are plain On/Off - see
-      // alertIsState().
-      bool fault = !alertIsState(ALERT_BITS[i].oid);
-      disc("binary_sensor", ALERT_BITS[i].oid, ALERT_BITS[i].name,
-           ALERT_BITS[i].sub, fault ? "problem" : nullptr);
+  for(size_t i = 0; i < ALERT_COUNT; i++) {
+    if(!alertsPresent) { discSkip(); continue; }
+    // The mask is the appliance's own list of the alerts it implements. It
+    // arrives over the bus, so the first pass after boot declares every alert;
+    // onAlerts() re-runs discovery when it lands, and unsupported alerts are
+    // DELETED (an empty retained config), not just skipped.
+    if(alertMaskKnown &&
+       !(alertMask[ALERT_BITS[i].idx] & (1 << ALERT_BITS[i].bit))) {
+      discRemove("binary_sensor", ALERT_BITS[i].oid);
+      continue;
     }
+    // Alarms are device_class "problem"; notifications that report a normal state
+    // (ice bucket full, temp met, freezer door opened) are plain On/Off - see
+    // alertIsState().
+    bool fault = !alertIsState(ALERT_BITS[i].oid);
+    disc("binary_sensor", ALERT_BITS[i].oid, ALERT_BITS[i].name,
+         ALERT_BITS[i].sub, fault ? "problem" : nullptr);
   }
 
   //  appliance info 
@@ -2191,8 +2216,81 @@ static void sendAllDiscovery()
   disc("sensor", "heap_block_kib", "Bridge Largest Free Block", "diag/heap_block_kib",
        "data_size", "KiB", "measurement", "diagnostic", "mdi:memory");
 
-  discLastPassMs = millis() ? millis() : 1;
-  LOGLN("[DISC] discovery published (retained)");
+}
+
+// Room for a whole config in the send buffer? See (1) above.
+static bool mqttHasRoom()
+{
+  int sock = wifiClient.fd();
+  if(sock < 0) return false;
+  fd_set ws;
+  FD_ZERO(&ws);
+  FD_SET(sock, &ws);
+  struct timeval tv = { 0, 0 };
+  return select(sock + 1, nullptr, &ws, nullptr, &tv) > 0;
+}
+
+static void discoveryStart()
+{
+  discRunning   = true;
+  discAllSent   = false;
+  discNext      = discConfirmed = discTryMark = 0;
+  discSinceAck  = discTries = 0;
+  discAskedMs   = 0;
+  discBad       = 0;
+  discMaskKnown = alertMaskKnown;
+  if(alertMaskKnown) alertRediscoverPending = false;   // this pass already uses the mask
+  LOGLN("[DISC] sending the configs, one at a time");
+}
+
+// Every (re)connect calls this: whatever was sent after the last answer may be lost.
+static void discoveryResume()
+{
+  if(!discRunning) return;
+  discTries    = discConfirmed > discTryMark ? 0 : discTries + 1;
+  discTryMark  = discConfirmed;
+  discNext     = discConfirmed;
+  discSinceAck = 0;
+  discAskedMs  = 0;
+  discAllSent  = false;
+  if(discTries >= DISC_MAX_TRIES) {                    // no progress: do not loop on it
+    discRunning   = false;
+    discoveryDone = true;
+    LOG("[DISC] stuck at config %u - will run again next boot\n", (unsigned)discNext);
+    return;
+  }
+  LOG("[DISC] continuing from config %u\n", (unsigned)discNext);
+}
+
+static void discoveryStep()
+{
+  if(!discRunning || !bridgeMqttConnected()) return;
+  if(discAskedMs) {
+    // No timeout here: a dead link ends in the MQTT keepalive, then discoveryResume().
+    if((int32_t)(lastInboundMs - discAskedMs) <= 0) return;
+    discAskedMs   = 0;
+    discConfirmed = discNext;
+    if(discAllSent) {
+      discRunning   = false;
+      discoveryDone = true;
+      LOG("[DISC] all %u configs confirmed by the broker\n", (unsigned)discConfirmed);
+      // Stored only when the alert mask was known from the start (else the pass that
+      // alertRediscoverPending starts stores it) and every config could be built.
+      if(discMaskKnown && !discBad) busPrefs.putString("discver", DEVICE_SW_VERSION);
+      else if(discBad) LOG("[DISC] %u configs skipped - will run again next boot\n", (unsigned)discBad);
+      LOG("[DISC] retired ERDs: %s\n", retiredList[0] ? retiredList : "(none)");
+      return;
+    }
+  }
+  uint32_t now = millis();
+  if(now - discStepMs < DISC_STEP_MS || !mqttHasRoom()) return;
+  discStepMs = now;
+  if(discAllSent || discSinceAck >= DISC_ACK_EVERY) {
+    if(bridgeMqttAsk()) { discAskedMs = now ? now : 1; discSinceAck = 0; }
+    return;
+  }
+  discoveryWalk();
+  discAllSent = discNext >= discCall;
 }
 
 // ============================================================================
@@ -4159,11 +4257,11 @@ static void onMqttMessage(char* topic, byte* payload, unsigned int length)
     // Also the bench-commissioning path: with no appliance attached the core
     // sweep never finishes, so discovery would wait for DISCOVERY_GRACE_MS.
     LOGLN("[CMD] re-sending discovery");
-    sendAllDiscovery();
-    discoveryDone = true;
-    // Clear rather than set: a manual pass can run before the alert mask is
-    // known, so the next boot does a full pass and re-prunes.
+    // Cleared first: the pass stores it again only when it is confirmed and the alert
+    // mask was known; otherwise the next boot does a full pass and re-prunes.
     busPrefs.putString("discver", "");
+    discoveryStart();
+    discoveryDone = true;
     return;
   }
 
@@ -4797,17 +4895,7 @@ static void trackMqttDrop()
     // last reply.
     silentAtDropMs = lastInboundMs ? now - lastInboundMs : 0;
     armResend(dropAtMs);
-    // DISCOVERY THAT MAY NOT HAVE ARRIVED. QoS 0: "handed to the socket" is not
-    // delivery. If the broker has sent nothing since the last discovery pass
-    // finished, nothing proves its configs arrived, so count the pass as
-    // undelivered (mqttConnect() re-sends it) and clear the version stamp (the
-    // next boot sends it too). (11-20 review A-M2.)
-    if(discLastPassMs && (!lastInboundMs || (int32_t)(lastInboundMs - discLastPassMs) < 0)) {
-      if(!discFailed) discFailed = 1;
-      busPrefs.putString("discver", "");
-      LOGLN("[DISC] dropped before the broker answered after discovery - will re-send");
-    }
-    // The same for the crash report: unproven -> publish it again (A-M3).
+    // The crash report: unproven delivery -> publish it again (A-M3).
     if(crashSentMs && (!lastInboundMs || (int32_t)(lastInboundMs - crashSentMs) <= 0)) {
       crashSentMs  = 0;
       crashPending = true;
@@ -4926,16 +5014,7 @@ static void mqttConnect()
   mqttEverConnected = true;
   mqttPausedForFlash = false;
 
-  // A discovery pass cut short by a stalled socket is re-sent on this connect - at
-  // most 3 times IN A ROW, so a link that stalls every pass cannot loop.
-  static uint8_t discRetries = 0;
-  if(discoveryDone && !discFailed) discRetries = 0;
-  if(discoveryDone && !discoverySkipped && discFailed && discRetries < 3) {
-    discRetries++;
-    discoveryDone = false;              // maybeSendDiscovery() runs it next pass
-    LOG("[DISC] %u configs undelivered last pass - re-sending (retry %u)\n",
-        (unsigned)discFailed, (unsigned)discRetries);
-  }
+  discoveryResume();   // continue a discovery pass the drop cut short
 
   timedPublish(TOPIC_AVAIL, "online", true);
   if(!bridgeMqttConnected()) return;   // it stalled and timedPublish() closed the socket
@@ -4983,7 +5062,7 @@ static bool sweepAttempted()
 
 static void maybeSendDiscovery()
 {
-  if(discoveryDone || !bridgeMqttConnected()) return;
+  if(discoveryDone || discRunning || !bridgeMqttConnected()) return;
   if(!sweepAttempted() && (millis() - bootMs) < DISCOVERY_GRACE_MS) return;
 
   // PUBLISH DISCOVERY ONCE PER VERSION, NOT EVERY BOOT: the configs are RETAINED,
@@ -5004,21 +5083,9 @@ static void maybeSendDiscovery()
   }
 
   // ONE PASS when the alert mask is already known. The boot sweep normally reads
-  // 0x122E before this runs, and the pass below then already declares only the
-  // fitted alerts, so the second pass loop() would run (alertRediscoverPending)
-  // repeats it config for config and doubles the burst (1.121.32's boot log:
-  // "both discovery passes done by 20.8 s"; 11-20 review A-L1). The stamp is
-  // stored here instead of after that second pass.
-  bool maskKnownBefore = alertMaskKnown;
-  sendAllDiscovery();
-  discoveryDone = true;
-  if(maskKnownBefore) {
-    alertRediscoverPending = false;
-    if(discFailed == 0) busPrefs.putString("discver", DEVICE_SW_VERSION);
-    else LOG("[DISC] %u configs undelivered - will re-run next boot\n", (unsigned)discFailed);
-  }
-
-  LOG("[DISC] retired ERDs: %s\n", retiredList[0] ? retiredList : "(none)");
+  // 0x122E before this runs, and the pass then declares only the fitted alerts. If the
+  // mask arrives later, alertRediscoverPending makes loop() run a second pass.
+  discoveryStart();
 }
 
 // ============================================================================
@@ -5296,23 +5363,15 @@ void loop()
     // The alert mask has just been read for the first time. Boot discovery ran
     // before it existed and declared all 22 alerts; re-run it now so the ones
     // this appliance does not implement are deleted from Home Assistant.
-    // Deliberately here and not in onAlerts(): sendAllDiscovery() publishes
-    // well over a hundred retained configs.
     stage(STAGE_REDISCOVER);
-    if(alertRediscoverPending && discoveryDone && bridgeMqttConnected()) {
+    if(alertRediscoverPending && discoveryDone && !discRunning && bridgeMqttConnected()) {
       alertRediscoverPending = false;
       if(discoverySkipped) {
         LOGLN("[DISC] alert mask learned - configs already current");
       }
       else {
         LOGLN("[DISC] alert mask learned - re-running discovery");
-        sendAllDiscovery();
-        esp_task_wdt_reset();
-        // Store only AFTER this pass (the first declares every alert), and only if
-        // every config was delivered - otherwise discovery runs again next boot.
-        if(discFailed == 0) busPrefs.putString("discver", DEVICE_SW_VERSION);
-        else LOG("[DISC] %u configs undelivered - will re-run next boot\n",
-                 (unsigned)discFailed);
+        discoveryStart();
       }
     }
 
@@ -5340,6 +5399,7 @@ void loop()
 
   stage(STAGE_DISCOVERY);
   maybeSendDiscovery();
+  discoveryStep();
   stage(STAGE_DIAG);
   diagFlush();
   stage(STAGE_LOG_FLUSH);
