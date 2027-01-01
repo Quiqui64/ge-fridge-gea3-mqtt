@@ -1,0 +1,278 @@
+template:
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_unnamed_erd_change
+        id: watch
+      - trigger: mqtt
+        topic: fridge/diag/erd_found
+        id: read
+    conditions:
+      - condition: template
+        value_template: >-
+          {%- if trigger.id == 'watch' -%}
+            {%- set l = trigger.to_state.state if trigger.to_state else '' -%}
+          {%- else -%}
+            {%- set l = trigger.payload | string -%}
+          {%- endif -%}
+          {{ l is match('^E1(0[5-9A-F]|1[0-3]):16:[0-9A-F]{32}$') }}
+    actions:
+      - variables:
+          line: >-
+            {{ trigger.to_state.state if trigger.id == 'watch' else trigger.payload | string }}
+          slot: "{{ line[0:4] }}"
+          hx: "{{ line[8:] }}"
+          minute: "{{ hx[8:16] | int(0, base=16) }}"
+          code: "{{ hx[16:20] | int(0, base=16) }}"
+          count: "{{ hx[20:24] | int(0, base=16) }}"
+          active: "{{ hx[24:26] == '01' }}"
+          live: "{{ trigger.id == 'watch' }}"
+          recs: "{{ state_attr('sensor.fridge_faults_active', 'records') | default({}, true) }}"
+          old: "{{ recs.get(slot) }}"
+          anchor_min: "{{ state_attr('sensor.fridge_faults_active', 'anchor_minute') | default(481822, true) | int }}"
+          anchor_ts: "{{ state_attr('sensor.fridge_faults_active', 'anchor_time') | default('2026-11-14T21:59:33+00:00', true) }}"
+          is_set: >-
+            {{ live and active and (old is none or old.count < count or not old.active
+                                    or old.code != code) }}
+          is_clear: >-
+            {{ live and not active and old is not none and old.active and old.code == code }}
+          text: >-
+            {% set faults = {
+              1:'Refrigerator (FF) thermistor reading out of range',
+              3:'Freezer (FZ) thermistor reading out of range',
+              4:'Freezer (FZ) evaporator thermistor reading out of range',
+              6:'Refrigerator (FF) evaporator thermistor reading out of range',
+              8:'Ambient temperature reading out of range',
+              9:'Humidity sensor reading out of range',
+              10:'Icemaker mold body thermistor reading out of range',
+              100:'Freezer fan feedback missing when fan is running',
+              101:'Freezer fan feedback present when fan is off',
+              102:'Freezer fan cannot reach target RPM',
+              103:'Condenser fan feedback missing when fan is running',
+              104:'Condenser fan feedback present when fan is off',
+              105:'Condenser fan cannot reach target RPM',
+              106:'Refrigerator fan feedback missing when fan is running',
+              107:'Refrigerator fan feedback present when fan is off',
+              108:'Refrigerator fan cannot reach target RPM',
+              109:'Ice box fan feedback missing when fan is running',
+              110:'Ice box fan feedback present when fan is off',
+              111:'Ice box fan cannot reach target RPM',
+              200:'Freezer defrost heater on for max time (check FZ evap thermistor, F0004)',
+              201:'Refrigerator defrost heater on for max time (check FF evap thermistor, F0006)',
+              202:'Five consecutive freezer abnormal defrosts',
+              203:'Five consecutive refrigerator abnormal defrosts',
+              300:'Excessive compressor run time',
+              301:'Cooling system on but compressor remained off for 3 hours',
+              303:'Refrigerator temperature exceeded setpoint + 20F',
+              304:'Freezer temperature exceeded setpoint + 20F',
+              308:'3-way valve lost',
+              311:'Convertible drawer damper stuck closed',
+              312:'Convertible drawer damper stuck open',
+              313:'Convertible drawer temperature exceeded setpoint + 20F',
+              314:'Convertible drawer freezing when set to warm',
+              315:'3-way valve cooling not detected in refrigerator evaporator',
+              316:'3-way valve cooling not detected in freezer evaporator',
+              400:'DC voltage out of range',
+              403:'Main board software fault (replace board)',
+              404:'Main board hardware fault (replace board)',
+              501:'Flow meter signal missing',
+              502:'Flow meter pulsing with no water dispense',
+              503:'Ice/water stopped dispensing on 7-minute timeout',
+              507:'Paddle switch input missing when main board says it was pressed',
+              508:'Paddle switch input present when main board says it was not',
+              511:'Ice mold temperature invalid',
+              512:'Ice box thermistor temperature invalid',
+              515:'Door board relay driver shorted (replace door board)',
+              601:'Icemaker harvest longer than 10 minutes',
+              602:'3 of last 10 icemaker harvests longer than 10 minutes',
+              603:'Icemaker harvest not complete after 30 minutes',
+              604:'Icemaker no water supply detected',
+              605:'Icemaker still senses a full bucket after an ice dispense',
+              700:'Stuck keys on dispenser board',
+              709:"Invalid cup switch input: switch contacts both closed or both open",
+              713:'A refrigerator door open 15 minutes without closing',
+              714:'A refrigerator door open 60 minutes in the last 24 hours',
+              715:'100 left door openings in the last 24 hours',
+              716:'100 right door openings in the last 24 hours',
+              717:'Freezer drawer open 15 minutes continuously',
+              718:'Freezer drawer open 60 total minutes in the last 24 hours',
+              719:'100 freezer drawer openings in the last 24 hours',
+              721:'AutoFill sensors see an object for hours - clean the sensors',
+              722:'AutoFill initialization failed',
+              723:'Capacitive touch controller reset',
+              726:'Convertible drawer open 15 minutes without closing',
+              727:'Convertible drawer open 60 minutes in the last 24 hours',
+              728:'100 convertible drawer openings in the last 24 hours',
+              729:'Stuck keys on convertible drawer board',
+              731:'Convertible drawer board communication error',
+              732:'Door board communication error',
+              733:'Dispenser board communication error',
+              734:'Door-in-door open 15 minutes continuously',
+              735:'Door-in-door open 60 minutes in the last 24 hours',
+              736:'100 door-in-door openings in the last 24 hours',
+              737:'AutoFill terminated - no water level change',
+              738:'AutoFill terminated by keypad before fill completed',
+              739:'AutoFill terminated by target removal before fill completed',
+              740:'AutoFill terminated by EMI noise',
+              744:'No flow meter signal during a dispense or ice maker fill',
+              745:'Flow meter signal with no dispense or ice maker fill',
+              746:'Ice maker fill flow rate too low. Seen here: set when a refill runs to the 10 s limit',
+              747:'Dispense flow rate reduced',
+              748:'Dispense flow rate too low. Seen here: usually 6 to 12 s into a water pour'
+            } %}
+            {%- set g = 'thermistor' if code < 100 else 'fan' if code < 200 else 'defrost'
+                  if code < 300 else 'sealed system' if code < 400 else 'main board'
+                  if code < 500 else 'door board' if code < 600 else 'icemaker'
+                  if code < 700 else 'dispenser / door / AutoFill' -%}
+            {{ faults.get(code, "No text in this table, see the README (" ~ g ~ " group)") }}
+          last: >-
+            {%- if is_set -%}
+              {{ now().isoformat() }}
+            {%- elif old is not none and old.minute == minute -%}
+              {{ old.last }}
+            {%- else -%}
+              {%- set a = as_datetime(anchor_ts) -%}
+              {{ (a + timedelta(seconds=((minute - anchor_min) * 60.243) | round(0))).isoformat() }}
+            {%- endif -%}
+          exact: >-
+            {{ is_set or (old is not none and old.minute == minute and old.exact | default(false)) }}
+          rec:
+            code: "{{ code }}"
+            fcode: "{{ 'F%04d' | format(code) }}"
+            text: "{{ text }}"
+            count: "{{ count }}"
+            active: "{{ active }}"
+            minute: "{{ minute }}"
+            last: "{{ last }}"
+            exact: "{{ exact }}"
+          new_recs: >-
+            {%- set keep = recs.items() | rejectattr('0', 'eq', slot) | list -%}
+            {%- if code == 0 or code == 65535 -%}
+              {{ dict(keep) }}
+            {%- else -%}
+              {{ dict(keep + [(slot, rec)]) }}
+            {%- endif -%}
+    sensor:
+      - name: Fridge Faults Active
+        unique_id: fridge_faults_active
+        icon: mdi:alert-circle-outline
+        state_class: measurement
+        state: >-
+          {{ new_recs.values() | selectattr('active') | list | count }}
+        attributes:
+          stored: "{{ new_recs | count }}"
+          records: "{{ new_recs }}"
+          summary: >-
+            {%- set out = namespace(l=[]) -%}
+            {%- for r in new_recs.values() | sort(attribute='minute', reverse=true) -%}
+              {%- set out.l = out.l + [r.fcode ~ ' x' ~ r.count ~ ' ' ~ r.text
+                   ~ ' | last ' ~ (as_datetime(r.last) | as_local).strftime('%Y-%m-%d %H:%M')
+                   ~ ('' if r.exact else ' (est.)')
+                   ~ (' | ACTIVE' if r.active else '')] -%}
+            {%- endfor -%}
+            {{ out.l }}
+          last_event: >-
+            {%- if is_set or is_clear -%}
+              {{ {'kind': 'set' if is_set else 'cleared', 'slot': slot,
+                  'fcode': rec.fcode, 'text': text, 'count': count,
+                  'at': now().isoformat()} }}
+            {%- else -%}
+              {{ this.attributes.last_event | default(none) }}
+            {%- endif -%}
+          anchor_minute: "{{ minute if is_set else anchor_min }}"
+          anchor_time: "{{ now().isoformat() if is_set else anchor_ts }}"
+          last_read: >-
+            {{ now().isoformat() if not live else this.attributes.last_read | default(none) }}
+
+  - triggers:
+      - trigger: mqtt
+        topic: fridge/diag/erd_found
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.payload | string is match('^E1(1[4-9A-F]|2[0-2]):[0-9]+:[0-9A-F]{164,}$')
+             and (trigger.payload | string).split(':')[2][16:20] != '0000' }}
+    actions:
+      - variables:
+          hx: "{{ (trigger.payload | string).split(':')[2] }}"
+          slot: "{{ '%04X' | format((trigger.payload | string)[0:4] | int(0, base=16) - 15) }}"
+          minute: "{{ hx[8:16] | int(0, base=16) }}"
+          rec: "{{ (state_attr('sensor.fridge_faults_active', 'records') or {}).get(slot) or {} }}"
+          w: >-
+            {%- set ns = namespace(l=[]) -%}
+            {%- for i in range(0, hx | length - 3, 4) -%}
+              {%- set v = hx[i:i + 4] | int(0, base=16) -%}
+              {%- set ns.l = ns.l + [v - 65536 if v > 32767 else v] -%}
+            {%- endfor -%}
+            {{ ns.l }}
+          snap:
+            fcode: "{{ 'F%04d' | format(hx[16:20] | int(0, base=16)) }}"
+            minute: "{{ minute }}"
+            run: "{{ hx[0:8] | int(0, base=16) }}"
+            at: >-
+              {%- if rec and (rec.minute - minute) | abs <= 1 -%}{{ rec.last }}
+              {%- else -%}
+                {%- set am = state_attr('sensor.fridge_faults_active', 'anchor_minute') | int(0) -%}
+                {%- set a = as_datetime(state_attr('sensor.fridge_faults_active', 'anchor_time'), now()) -%}
+                {{ (a + timedelta(seconds=((minute - am) * 60.243) | round(0))).isoformat() }}
+              {%- endif -%}
+            fresh_food: "{{ (w[5] / 100) | round(1) }}"
+            freezer: "{{ (w[7] / 100) | round(1) }}"
+            ice_box: "{{ (w[9] / 100) | round(1) }}"
+            kitchen: "{{ (w[10] / 100) | round(1) }}"
+            humidity: "{{ (w[11] / 100) | round(0) | int }}"
+            fresh_food_coil: "{{ (w[12] / 100) | round(1) }}"
+            freezer_coil: "{{ (w[13] / 100) | round(1) }}"
+            drawer: "{{ (w[16] / 100) | round(1) }}"
+            ice_tray: "{{ (w[18] / 100) | round(1) }}"
+            fresh_food_fan: "{{ w[40] }}"
+            freezer_fan: "{{ w[41] if w | count > 41 else none }}"
+            condenser_fan: "{{ w[42] if w | count > 42 else none }}"
+            compressor_hz: "{{ w[52] % 256 if w | count > 52 else none }}"
+            mode: >-
+              {{ {1: 'cooling the fresh food', 2: 'cooling the freezer', 4: 'not cooling'}.get(w[55] % 256, 'unknown')
+                 if w | count > 55 else none }}
+          line: >-
+            fridge {{ snap.fresh_food }}, freezer {{ snap.freezer }}, drawer {{ snap.drawer }}, ice box {{ snap.ice_box }}, ice tray {{ snap.ice_tray }}, fridge coil {{ snap.fresh_food_coil }}, freezer coil {{ snap.freezer_coil }}, kitchen {{ snap.kitchen }} °F at {{ snap.humidity }} %
+            {%- if snap.compressor_hz is number %}; {{ snap.mode }}, compressor {{ snap.compressor_hz ~ ' Hz' if snap.compressor_hz > 0 else 'off' }}, fans fridge {{ snap.fresh_food_fan }}, freezer {{ snap.freezer_fan }}, condenser {{ snap.condenser_fan }} rpm{% else %}; fridge fan {{ snap.fresh_food_fan }} rpm{% endif %}
+    sensor:
+      - name: Fridge Fault Snapshot
+        unique_id: fridge_fault_snapshot
+        icon: mdi:camera-timer
+        state: "{{ snap.fcode }} {{ (as_datetime(snap.at) | as_local).strftime('%m-%d %H:%M') }}"
+        attributes:
+          by_fault: >-
+            {%- set old = this.attributes.by_fault | default({}, true) -%}
+            {{ dict(old.items() | rejectattr('0', 'eq', snap.fcode) | list
+                    + [(snap.fcode, dict(snap, line=line))]) }}
+          raw: "{{ hx }}"
+
+script:
+  fridge_read_fault_log:
+    alias: "Fridge - read fault log"
+    description: >-
+      Reads the 15 fault-log slots (0xE105-0xE113) one at a time with
+      fridge/cmd/erd_read; sensor.fridge_faults_active picks up each answer.
+      A busy bus answers nothing, so a slot that times out is asked once more.
+    mode: single
+    sequence:
+      - repeat:
+          for_each: [E105, E106, E107, E108, E109, E10A, E10B, E10C,
+                     E10D, E10E, E10F, E110, E111, E112, E113]
+          sequence:
+            - variables:
+                erd: "{{ repeat.item }}"
+            - repeat:
+                sequence:
+                  - action: mqtt.publish
+                    data:
+                      topic: fridge/cmd/erd_read
+                      payload: "{{ erd }}"
+                  - wait_for_trigger:
+                      - trigger: mqtt
+                        topic: fridge/diag/erd_found
+                    timeout: "00:00:04"
+                    continue_on_timeout: true
+                until:
+                  - condition: template
+                    value_template: "{{ wait.trigger is not none or repeat.index >= 2 }}"
+

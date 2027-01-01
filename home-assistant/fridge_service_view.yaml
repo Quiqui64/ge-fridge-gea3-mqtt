@@ -1,0 +1,233 @@
+  - title: Fridge Service
+    path: fridge-service
+    icon: mdi:tools
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 3
+        cards:
+          - type: markdown
+            grid_options:
+              columns: full
+            content: >-
+              What GE's own technician app (SmartHQ Service) reads on this fridge, live from the
+              bridge since firmware 1.121.47. Each value is read about every 3 minutes, so a
+              valve that opens for a few seconds is often missed. The values and their wording are
+              GE's; some names are shortened. **3/4-way valve** here: A = fresh food, B = freezer,
+              D = compressor off (matched against the cooling mode 12-31 to 01-01). A fan target is
+              in the unit its control line shows (RPM or PWM %).
+      - type: grid
+        cards:
+          - type: heading
+            heading: Water and dispenser
+            heading_style: title
+            icon: mdi:water-pump
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_dispenser_water_valve
+                name: Dispenser water valve
+              - entity: sensor.ge_profile_fridge_service_isolation_valve
+                name: Isolation valve
+              - entity: sensor.ge_profile_fridge_service_im_water_valve
+                name: Ice maker water valve
+              - entity: sensor.ge_profile_fridge_service_dispenser_cup_switch
+                name: Cup switch
+              - entity: sensor.ge_profile_fridge_service_duct_door
+                name: Ice chute door
+              - entity: sensor.ge_profile_fridge_service_auger_motor
+                name: Auger
+      - type: grid
+        cards:
+          - type: heading
+            heading: Cooling
+            heading_style: title
+            icon: mdi:snowflake
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_sealed_system_state
+                name: Sealed system
+              - entity: sensor.ge_profile_fridge_service_current_sealed_system_on_time
+                name: Running for
+              - entity: sensor.ge_profile_fridge_service_compressor_speed_level
+                name: Compressor speed
+              - entity: sensor.ge_profile_fridge_service_3_4_way_valve_position
+                name: 3/4-way valve
+              - entity: sensor.ge_profile_fridge_service_system_mode_raw
+                name: System mode (raw)
+              - entity: sensor.ge_profile_fridge_service_grid_block_number
+                name: Grid block
+              - entity: sensor.ge_profile_fridge_service_cd_damper_state_raw
+                name: Drawer damper (raw)
+              - entity: sensor.ge_profile_fridge_service_feature_pan_adjusted_setpoint
+                name: Drawer adjusted setpoint
+      - type: grid
+        cards:
+          - type: heading
+            heading: Defrost
+            heading_style: title
+            icon: mdi:snowflake-melt
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_ff_defrost_heater
+                name: Fresh food defrost heater
+              - entity: sensor.ge_profile_fridge_service_fz_defrost_heater
+                name: Freezer defrost heater
+              - entity: sensor.ge_profile_fridge_service_ff_defrost
+                name: Fresh food defrost
+      - type: grid
+        cards:
+          - type: heading
+            heading: Ice maker
+            heading_style: title
+            icon: mdi:cube-outline
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_im_dr_arm_position_sensor
+                name: Bucket arm
+              - entity: sensor.ge_profile_fridge_service_im_dr_rake_position_sensor
+                name: Rake position
+              - entity: sensor.ge_profile_fridge_service_im_dr_rake_motor_status
+                name: Rake motor
+              - entity: sensor.ge_profile_fridge_service_im_dr_mold_heater
+                name: Mold heater
+              - entity: sensor.ge_profile_fridge_service_im_dr_fill_tube_heater
+                name: Fill tube heater
+              - entity: sensor.ge_profile_fridge_service_im_dr_thermistor
+                name: Ice maker thermistor
+      - type: grid
+        cards:
+          - type: heading
+            heading: Live thermistors
+            heading_style: title
+            icon: mdi:thermometer
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_ff1_thermistor
+                name: Fresh food (FF1)
+              - entity: sensor.ge_profile_fridge_service_fz_thermistor
+                name: Freezer
+              - entity: sensor.ge_profile_fridge_service_ff_evap_thermistor
+                name: Fresh food coil
+              - entity: sensor.ge_profile_fridge_service_fz_evap_thermistor
+                name: Freezer coil
+              - entity: sensor.ge_profile_fridge_service_ice_box_thermistor
+                name: Ice box
+              - entity: sensor.ge_profile_fridge_service_convertible_compartment_thermistor
+                name: Drawer
+      - type: grid
+        cards:
+          - type: heading
+            heading: Fans
+            heading_style: title
+            icon: mdi:fan
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_actual_rpm
+                name: Freezer fan
+              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_target
+                name: Freezer fan target
+              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_control_type
+                name: Freezer fan control
+              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_speed_level_raw
+                name: Freezer fan level (raw)
+              - entity: sensor.ge_profile_fridge_service_ff_evap_fan_actual_rpm
+                name: Fresh food fan
+              - entity: sensor.ge_profile_fridge_service_ff_evap_fan_speed_level_raw
+                name: Fresh food fan level (raw)
+              - entity: sensor.ge_profile_fridge_service_condenser_fan_actual_rpm
+                name: Condenser fan
+              - entity: sensor.ge_profile_fridge_service_condenser_fan_target
+                name: Condenser fan target
+              - entity: sensor.ge_profile_fridge_service_condenser_fan_control_type
+                name: Condenser fan control
+              - entity: sensor.ge_profile_fridge_service_condenser_fan_speed_level_raw
+                name: Condenser fan level (raw)
+              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_actual_rpm
+                name: Ice cabinet fan
+              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_target
+                name: Ice cabinet fan target
+              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_control_type
+                name: Ice cabinet fan control
+              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_speed_level_raw
+                name: Ice cabinet fan level (raw)
+      - type: grid
+        cards:
+          - type: heading
+            heading: Heaters and lights
+            heading_style: title
+            icon: mdi:heating-coil
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_ice_box_heater
+                name: Ice box heater
+              - entity: sensor.ge_profile_fridge_service_ice_port_heater
+                name: Ice port heater
+              - entity: sensor.ge_profile_fridge_service_recess_heater
+                name: Recess heater
+              - entity: sensor.ge_profile_fridge_service_door_in_door_heater
+                name: Door-in-door heater
+              - entity: sensor.ge_profile_fridge_service_vertical_mullion_heater
+                name: Mullion heater
+              - entity: sensor.ge_profile_fridge_service_cd_compartment_heater
+                name: Drawer heater
+              - entity: sensor.ge_profile_fridge_service_cd_damper_heater
+                name: Drawer damper heater
+              - entity: sensor.ge_profile_fridge_service_ff_light_pwm
+                name: Fresh food light
+              - entity: sensor.ge_profile_fridge_service_fz_light_pwm
+                name: Freezer light
+              - entity: sensor.ge_profile_fridge_service_cd_light_pwm
+                name: Drawer light
+      - type: grid
+        cards:
+          - type: heading
+            heading: Filter and other
+            heading_style: title
+            icon: mdi:air-filter
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_service_water_filter_calendar_time_used
+                name: Filter days used
+              - entity: sensor.ge_profile_fridge_service_water_filter_volume_used
+                name: Filter volume used
+              - entity: sensor.ge_profile_fridge_service_filter_replace_indicator_resets
+                name: Filter resets
+              - entity: sensor.ge_profile_fridge_service_water_filter_state
+                name: Filter state (0 = good)
+              - entity: sensor.ge_profile_fridge_service_water_filter_id
+                name: Filter ID
+              - entity: sensor.ge_profile_fridge_service_mode_time_remaining
+                name: Service mode time left
+              - entity: sensor.ge_profile_fridge_service_demo_mode
+                name: Demo mode
+      - type: grid
+        column_span: 3
+        cards:
+          - type: history-graph
+            grid_options:
+              columns: full
+            title: Valves and switches (24 h)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ge_profile_fridge_service_dispenser_water_valve
+                name: Dispenser valve
+              - entity: sensor.ge_profile_fridge_service_im_water_valve
+                name: Ice maker valve
+              - entity: sensor.ge_profile_fridge_service_isolation_valve
+                name: Isolation valve
+              - entity: sensor.ge_profile_fridge_service_dispenser_cup_switch
+                name: Cup switch
+              - entity: sensor.ge_profile_fridge_service_3_4_way_valve_position
+                name: 3/4-way valve
+              - entity: sensor.ge_profile_fridge_service_sealed_system_state
+                name: Sealed system
+

@@ -1,0 +1,492 @@
+  - title: Fridge Repair
+    path: fridge-repair
+    icon: mdi:wrench-clock
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        column_span: 2
+        cards:
+          - type: heading
+            heading: Service snapshot
+            heading_style: title
+            icon: mdi:clipboard-pulse-outline
+          - type: markdown
+            grid_options:
+              columns: full
+            content: |
+              {%- set p = 'sensor.ge_profile_fridge_' -%}
+              {%- macro f(e, d=0) -%}{%- set s = states(e) -%}{{ (s | float) | round(d) if s | is_number else '—' }}{%- endmacro -%}
+              {%- macro mark(e, good) -%}{{ '' if not states(e) | is_number else ('✅' if good else '⚠️') }}{%- endmacro -%}
+              {%- macro num(e) -%}{{ states(e) | float(0) }}{%- endmacro -%}
+              {%- set ld = states('sensor.fridge_last_defrost') | as_datetime(none) -%}
+              {%- set pd = state_attr('sensor.fridge_last_defrost', 'prev_start') | as_datetime(none) -%}
+              {%- set ago = ((now() - ld).total_seconds() / 3600) | round(1) if ld else none -%}
+              {%- set gap = ((ld - pd).total_seconds() / 3600) | round(1) if ld and pd else none -%}
+              {%- set rc = state_attr('sensor.fridge_ice_cycle_minutes', 'recent') or [] -%}
+              {%- set cyc = rc | select('lt', 90) | list | sort -%}
+              {%- set med = cyc[(cyc | length) // 2] if cyc else none -%}
+              {%- set fzh = state_attr('sensor.fridge_last_defrost', 'heater_min') -%}
+              {%- set ffmin = (states('sensor.fridge_fresh_food_doors_open_today') | float(0) * 60) | round(1) -%}
+              {%- set fzmin = (states('sensor.fridge_freezer_door_open_today') | float(0) * 60) | round(1) -%}
+              {%- set kwh = (states('sensor.fridge_energy_24h') | float(0) / 1000) | round(2) -%}
+              {%- set th = states('sensor.fridge_thermistor_check') -%}
+              As of {{ now().strftime('%a %d %b %H:%M') }}. ⚠️ = past the alert limit. The right-hand column is the range measured on this fridge.
+
+              | Check | Now | Normal here |
+              |---|---|---|
+              | Compressor running, 24 h | {{ mark('sensor.fridge_compressor_run_24h', num('sensor.fridge_compressor_run_24h') | float <= 92) }} {{ f('sensor.fridge_compressor_run_24h', 1) }} % at {{ f(p ~ 'ambient_temperature', 1) }} °F kitchen | 64–88 % (10-29..11-20; 95 % on 10-31, when it ran nonstop) |
+              | At 116 Hz or more, 24 h | {{ mark('sensor.fridge_compressor_high_speed_24h', num('sensor.fridge_compressor_high_speed_24h') | float <= 75) }} {{ f('sensor.fridge_compressor_high_speed_24h') }} % | 19–65 % (10-10..11-20) |
+              | At top speed (120 Hz), 24 h | {{ mark('sensor.fridge_compressor_top_speed_24h', num('sensor.fridge_compressor_top_speed_24h') | float <= 15) }} {{ f('sensor.fridge_compressor_top_speed_24h', 1) }} % | 0–11 % |
+              | Freezer coil low, 24 h | {{ mark('sensor.fridge_freezer_coil_low_24h', num('sensor.fridge_freezer_coil_low_24h') | float <= -14) }} {{ f('sensor.fridge_freezer_coil_low_24h', 1) }} °F | −16.1 to −19.2 °F |
+              | Fresh food coil low, 24 h | {{ mark('sensor.fridge_fresh_food_coil_low_24h', num('sensor.fridge_fresh_food_coil_low_24h') | float <= 12) }} {{ f('sensor.fridge_fresh_food_coil_low_24h', 1) }} °F | 6.1–8.9 °F |
+              | Condenser fan | {{ '⚠️ stopped while the compressor runs' if is_state('binary_sensor.fridge_condenser_fan_stopped', 'on') else '✅' }} {{ f(p ~ 'condenser_fan_speed') }} rpm | ~1190 rpm whenever the compressor runs |
+              | Freezer fan | {{ '⚠️ stopped while the compressor runs' if is_state('binary_sensor.fridge_ice_box_fan_stopped', 'on') else '✅' }} {{ f(p ~ 'freezer_fan_speed') }} rpm | 1700–2000 rpm cooling the freezer (1500 in fresh-food mode); off with the compressor, in defrost, with the freezer drawer open |
+              | Last defrost | {{ ('✅' if ago < 168 else '⚠️') if ago is not none }} {{ ago if ago is not none else '—' }} h ago{{ ', ' ~ gap ~ ' h after the one before' if gap is not none }} | every 28.7–69.3 h; 18.9 h on 12-17 after GE's forced re-defrost |
+              | Defrost heaters | {{ (('⚠️ GE judged it abnormal;' if states('sensor.ge_profile_fridge_defrost_clock_target') | float(4320) < 4320 else ('✅' if fzh <= 35 else '⚠️')) ~ ' freezer ' ~ fzh ~ ' min') if fzh is number else 'freezer — (heating now, or not measured)' }}, fresh food coil to 40 °F {{ (state_attr('sensor.fridge_last_defrost', 'ff_thaw_min') ~ ' min') if state_attr('sensor.fridge_last_defrost', 'ff_thaw_min') is number else '—' }}, fresh food heater {{ (state_attr('sensor.fridge_last_defrost', 'ff_heater_min') ~ ' min') if state_attr('sensor.fridge_last_defrost', 'ff_heater_min') is number else '—' }} ({{ states(p ~ 'last_defrost_type') }}) | freezer 25–35 min (GE manual 32; up to 34.8 was never judged abnormal); FF to 40 °F 20.5–25.0 min; FF heater 21.8–25.4 min (GE judged 12-16 abnormal when it passed 28; it ran 31.1) |
+              | Defrost recovery | {{ mark('sensor.fridge_defrost_recovery_minutes', num('sensor.fridge_defrost_recovery_minutes') | float <= 60) }} {{ f('sensor.fridge_defrost_recovery_minutes') }} min from the defrost's end to within 5 °F of the setting | 21–28 min (40 on 10-31) |
+              | Icemaker | {{ f('sensor.fridge_ice_harvests_24h') }} harvests in 24 h; cycle {{ (('✅ ' if med <= 50 else '⚠️ ') ~ med ~ ' min median') if med is not none else '— (needs 2 harvests)' }} | GE 37–42 min; up to ~34 a day |
+              | Doors today | fresh food side {{ f('sensor.fridge_fresh_food_door_openings_today') }} opens, {{ ffmin }} min; freezer {{ f('sensor.fridge_freezer_door_openings_today') }}, {{ fzmin }} min{{ ' ⚠️' if ffmin > 30 or fzmin > 10 }} | 4–78 opens, 1–17 min; freezer 0–19, 0–5 min |
+              | Energy, 24 h | {{ (('✅ ' if kwh <= 3.3 else '⚠️ ') ~ kwh ~ ' kWh') if states('sensor.fridge_energy_24h') | is_number else '—' }} | 1.6–3.0 kWh (high end while making ice) |
+              | Fridge restarts | {{ f(p ~ 'fridge_board_resets') }} board resets; last: {{ states(p ~ 'fridge_last_reset_reason') if has_value(p ~ 'fridge_last_reset_reason') else '—' }}; powered {{ f(p ~ 'fridge_powered_hours') }} h | see Power & restarts |
+              | Thermistors | {{ '✅ OK' if th == 'OK' else '⚠️ ' ~ th }} | all reading, none stuck |
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: How to read it
+            heading_style: title
+            icon: mdi:book-open-variant
+          - type: markdown
+            content: >-
+              **Runs long + coil lows creeping up** (same kitchen temperature):
+              the sealed system is losing capacity - low charge or a weak
+              compressor. **Runs long + coil lows normal**: heat is getting in
+              (door gasket, doors, warm food) or out too slowly (dirty
+              condenser coils, condenser fan). **Slow defrost recovery** after
+              a normal heater time points the same way. **A forced re-defrost**
+              (GE cuts its defrost countdown and defrosts again early) is GE's own abnormal verdict: heavy
+              frost - check the heater, its thermal fuse and the evaporator
+              sensor. On 12-16 it was the fresh-food heater passing 28 min (normal 22-25); the freezer heater never caused it. **Fridge
+              restarts** with reason "Power on" are power cuts; "Watchdog" is
+              the main board itself resetting. **Defrost
+              stages** (GE's names): 0 idle, 1 prechill prep, 2 prechill,
+              3 heater on, 4 dwell, 5 post dwell, 6 disabled.
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: heading
+            heading: Fault log (Service Mode test 00)
+            heading_style: title
+            icon: mdi:alert-circle-outline
+          - type: markdown
+            grid_options:
+              columns: full
+            content: |
+              {%- set e = 'sensor.fridge_faults_active' -%}
+              {%- set recs = (state_attr(e, 'records') or {}).values() | sort(attribute='minute', reverse=true) -%}
+              {%- set rd = state_attr(e, 'last_read') | as_datetime(none) -%}
+              The main board's own fault list, the same one a GE technician reads in Service Mode test 00 (text from GE's service guide 31-9326 and GE's SmartHQ Service fault list for this model). **{{ states(e) }} active**, {{ recs | count }} stored; full read from the bus {{ (rd | as_local).strftime('%d %b %H:%M') if rd else 'not yet' }}. A ~ time is estimated from the board's minute counter; the others were timed as they happened. A new fault sends a phone alert, except AutoFill and dispenser codes (0700, 0721, 0722, 0737-0740).
+
+              | Code | Fault | Times | Last | Now |
+              |---|---|---|---|---|
+              {% for r in recs -%}
+              | {{ r.fcode }} | {{ r.text }} | {{ r.count }} | {{ '' if r.exact else '~' }}{{ (as_datetime(r.last) | as_local).strftime('%d %b %Y %H:%M') }} | {{ '⚠️ active' if r.active else 'cleared' }} |
+              {% endfor %}
+
+              {% set snaps = state_attr('sensor.fridge_fault_snapshot', 'by_fault') or {} -%}
+              **What the fridge was doing at the last time of each fault** (the board's own snapshot, °F)
+
+              | Code | At that moment |
+              |---|---|
+              {% for r in recs if r.fcode in snaps -%}
+              | {{ r.fcode }} | {{ snaps[r.fcode].line }} |
+              {% endfor %}
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Compressor & cooling capacity
+            heading_style: title
+            icon: mdi:engine
+          - type: tile
+            entity: sensor.fridge_compressor_run_24h
+            name: Running, 24 h
+          - type: tile
+            entity: sensor.fridge_compressor_high_speed_24h
+            name: At 116+ Hz, 24 h
+          - type: tile
+            entity: sensor.fridge_compressor_top_speed_24h
+            name: At 120 Hz, 24 h
+          - type: tile
+            entity: sensor.ge_profile_fridge_compressor_speed_hz
+            name: Speed now (Hz)
+          - type: history-graph
+            title: Running share vs kitchen (7 days)
+            hours_to_show: 168
+            entities:
+              - entity: sensor.fridge_compressor_run_24h
+                name: Running, 24 h
+              - entity: sensor.ge_profile_fridge_ambient_temperature
+                name: Kitchen
+          - type: statistics-graph
+            title: Coil low point per day
+            entities:
+              - entity: sensor.ge_profile_fridge_freezer_evaporator_temperature
+                name: Freezer coil
+              - entity: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+                name: Fresh food coil
+            stat_types:
+              - min
+            period: day
+            days_to_show: 30
+            chart_type: line
+          - type: history-graph
+            title: Compressor speed, Hz (24 h)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ge_profile_fridge_compressor_speed_hz
+                name: Hz
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Fans
+            heading_style: title
+            icon: mdi:fan
+          - type: tile
+            entity: sensor.ge_profile_fridge_condenser_fan_speed
+            name: Condenser fan
+          - type: tile
+            entity: binary_sensor.fridge_condenser_fan_stopped
+            name: Condenser fan stopped
+          - type: tile
+            entity: sensor.ge_profile_fridge_freezer_fan_speed
+            name: Freezer fan
+          - type: tile
+            entity: binary_sensor.fridge_ice_box_fan_stopped
+            name: Freezer fan stopped
+          - type: tile
+            entity: sensor.ge_profile_fridge_fresh_food_fan_target_speed
+            name: Fresh food fan (target)
+          - type: tile
+            entity: sensor.ge_profile_fridge_grid_cooling_speed
+            name: Cooling demand (0-4)
+          - type: history-graph
+            title: Fan speeds (24 h)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ge_profile_fridge_fresh_food_fan_target_speed
+                name: Fresh food fan (target)
+              - entity: sensor.ge_profile_fridge_condenser_fan_speed
+                name: Condenser fan
+              - entity: sensor.ge_profile_fridge_freezer_fan_speed
+                name: Freezer fan
+          - type: markdown
+            content: >-
+              "Stopped" means 0 rpm for 30 min while the fan should run. The
+              condenser fan can read 0 for up to 15 min after a compressor
+              start (it starts late, and the bridge reads it every ~5 min).
+              **Cooling demand** is GE's "Grid Determined Cooling Speed": 0 off,
+              1 low, 2 mid, 3 high, 4 pull-down. GE calls 116 Hz "Low" (seen
+              12-31 to 01-01), so a high Hz is not a high demand.
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Defrost
+            heading_style: title
+            icon: mdi:snowflake-melt
+          - type: tile
+            entity: sensor.fridge_last_defrost
+            name: Last defrost
+          - type: tile
+            entity: sensor.fridge_defrost_recovery_minutes
+            name: Recovery time
+          - type: tile
+            entity: sensor.ge_profile_fridge_defrost_clock_target
+            name: GE defrost target
+          - type: tile
+            entity: sensor.ge_profile_fridge_defrost_stage
+            name: Stage now (0 = idle)
+          - type: tile
+            entity: sensor.ge_profile_fridge_defrost_event_number
+            name: Defrosts counted
+          - type: tile
+            entity: sensor.fridge_last_defrost
+            name: Freezer heater (min)
+            state_content: heater_min
+          - type: tile
+            entity: sensor.fridge_last_defrost
+            name: FF coil to 40 °F (min)
+            state_content: ff_thaw_min
+          - type: tile
+            entity: sensor.ge_profile_fridge_freezer_defrost_peak
+            name: Freezer coil peak
+          - type: tile
+            entity: sensor.ge_profile_fridge_last_defrost_type
+            name: Last defrost type
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Icemaker
+            heading_style: title
+            icon: mdi:cube-outline
+          - type: tile
+            entity: sensor.fridge_ice_harvests_24h
+            name: Harvests, 24 h
+          - type: tile
+            entity: sensor.fridge_ice_cycle_minutes
+            name: Last harvest gap
+          - type: tile
+            entity: binary_sensor.ge_profile_fridge_ice_bucket_full
+            name: Bucket full
+          - type: tile
+            entity: sensor.ge_profile_fridge_icemaker_harvests
+            name: Harvest counter
+          - type: tile
+            entity: sensor.ge_profile_fridge_ice_refill_size
+            name: Last refill, size
+          - type: tile
+            entity: sensor.ge_profile_fridge_ice_refill_time
+            name: Last refill, valve open
+          - type: statistics-graph
+            title: Average ice refill per day
+            entities:
+              - entity: sensor.ge_profile_fridge_ice_refill_size
+                name: Refill size
+            stat_types:
+              - mean
+            period: day
+            days_to_show: 30
+          - type: statistics-graph
+            title: Harvests per day (7 cubes each)
+            entities:
+              - entity: sensor.ge_profile_fridge_icemaker_harvests
+                name: Harvests
+            stat_types:
+              - change
+            period: day
+            days_to_show: 14
+            chart_type: bar
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Doors
+            heading_style: title
+            icon: mdi:fridge-outline
+          - type: markdown
+            content: |
+              {%- macro dur(e) -%}{%- set s = (states(e) | float(0) * 3600) | round(0) | int -%}{{ ((s // 60) ~ ' min ' ~ (s % 60) ~ ' s') if s >= 60 else (s ~ ' s') }}{%- endmacro -%}
+              | Door | Opens today | Open today |
+              |---|---|---|
+              | Right door | {{ states('sensor.fridge_right_door_openings_today') }} | {{ dur('sensor.fridge_right_door_open_today') }} |
+              | Left door | {{ states('sensor.fridge_left_door_openings_today') }} | {{ dur('sensor.fridge_left_door_open_today') }} |
+              | Door-in-door | {{ states('sensor.fridge_door_in_door_openings_today') }} | {{ dur('sensor.fridge_door_in_door_open_today') }} |
+              | Drawer | {{ states('sensor.fridge_drawer_openings_today') }} | {{ dur('sensor.fridge_drawer_open_today') }} |
+              | Freezer | {{ states('sensor.fridge_freezer_door_openings_today') }} | {{ dur('sensor.fridge_freezer_door_open_today') }} |
+              | Any of the first four | {{ states('sensor.fridge_fresh_food_door_openings_today') }} | {{ dur('sensor.fridge_fresh_food_doors_open_today') }} |
+          - type: markdown
+            content: >-
+              Today's table is Home Assistant's own timing of each door sensor.
+              "Any of the first four" counts two doors open at the same moment
+              once; the alerts and the Service snapshot use it. The two graphs
+              below use the fridge's own lifetime counters; their open seconds
+              run 3-9 % under Home Assistant's timing (about half a second to a
+              second less per opening, 11-11), the opening counts match exactly.
+          - type: statistics-graph
+            title: Open time per day, seconds (fridge's own counters)
+            entities:
+              - entity: sensor.ge_profile_fridge_fresh_food_right_door_open_time
+                name: Fresh food right
+              - entity: sensor.ge_profile_fridge_fresh_food_left_door_open_time
+                name: Fresh food left
+              - entity: sensor.ge_profile_fridge_door_in_door_open_time
+                name: Door-in-door
+              - entity: sensor.ge_profile_fridge_freezer_door_open_time
+                name: Freezer
+              - entity: sensor.ge_profile_fridge_convertible_drawer_open_time
+                name: Drawer
+            stat_types:
+              - change
+            period: day
+            days_to_show: 14
+            chart_type: bar
+          - type: statistics-graph
+            title: Openings per day (fridge's own counters)
+            entities:
+              - entity: sensor.ge_profile_fridge_fresh_food_right_door_openings
+                name: Fresh food right
+              - entity: sensor.ge_profile_fridge_fresh_food_left_door_openings
+                name: Fresh food left
+              - entity: sensor.ge_profile_fridge_door_in_door_openings
+                name: Door-in-door
+              - entity: sensor.ge_profile_fridge_freezer_door_openings
+                name: Freezer
+              - entity: sensor.ge_profile_fridge_convertible_drawer_openings
+                name: Drawer
+            stat_types:
+              - change
+            period: day
+            days_to_show: 14
+            chart_type: bar
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: statistics-graph
+            title: Door openings per day, last 30 days (fridge's own counters)
+            entities:
+              - entity: sensor.ge_profile_fridge_fresh_food_right_door_openings
+                name: Fresh food right
+              - entity: sensor.ge_profile_fridge_fresh_food_left_door_openings
+                name: Fresh food left
+              - entity: sensor.ge_profile_fridge_door_in_door_openings
+                name: Door-in-door
+              - entity: sensor.ge_profile_fridge_freezer_door_openings
+                name: Freezer
+              - entity: sensor.ge_profile_fridge_convertible_drawer_openings
+                name: Drawer
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
+              rows: 6
+
+      - type: grid
+        column_span: 3
+        cards:
+          - type: statistics-graph
+            title: Door open time per day, seconds, last 30 days (fridge's own counters)
+            entities:
+              - entity: sensor.ge_profile_fridge_fresh_food_right_door_open_time
+                name: Fresh food right
+              - entity: sensor.ge_profile_fridge_fresh_food_left_door_open_time
+                name: Fresh food left
+              - entity: sensor.ge_profile_fridge_door_in_door_open_time
+                name: Door-in-door
+              - entity: sensor.ge_profile_fridge_freezer_door_open_time
+                name: Freezer
+              - entity: sensor.ge_profile_fridge_convertible_drawer_open_time
+                name: Drawer
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+            grid_options:
+              columns: full
+              rows: 6
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Energy vs kitchen
+            heading_style: title
+            icon: mdi:lightning-bolt
+          - type: tile
+            entity: sensor.fridge_energy_24h
+            name: Energy, 24 h (Wh)
+          - type: statistics-graph
+            title: Energy per day (normal 1.6–3.0 kWh)
+            entities:
+              - entity: sensor.ge_profile_fridge_cumulative_energy
+                name: Energy
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+          - type: statistics-graph
+            title: Kitchen temperature per day
+            entities:
+              - entity: sensor.ge_profile_fridge_ambient_temperature
+                name: Kitchen
+            stat_types:
+              - mean
+            period: day
+            days_to_show: 30
+            chart_type: line
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Power & restarts
+            heading_style: title
+            icon: mdi:power-plug-outline
+          - type: tile
+            entity: sensor.ge_profile_fridge_fridge_board_resets
+            name: Board resets
+          - type: tile
+            entity: sensor.ge_profile_fridge_fridge_last_reset_reason
+            name: Last reset reason
+          - type: tile
+            entity: sensor.ge_profile_fridge_fridge_powered_hours
+            name: Powered hours
+          - type: statistics-graph
+            title: Hours powered per day (23-24 = no outage)
+            entities:
+              - entity: sensor.ge_profile_fridge_fridge_powered_hours
+                name: Powered
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+          - type: history-graph
+            title: Dispense counters (7 days)
+            hours_to_show: 168
+            entities:
+              - entity: sensor.ge_profile_fridge_cubed_ice_dispenses
+                name: Cubed ice
+              - entity: sensor.ge_profile_fridge_crushed_ice_dispenses
+                name: Crushed ice
+              - entity: sensor.ge_profile_fridge_water_dispenses
+                name: Water
+              - entity: sensor.ge_profile_fridge_autofill_dispenses
+                name: AutoFill
+          - type: markdown
+            content: >-
+              The fridge's lifetime counters (doors, harvests, dispenses)
+              can reset to 0 when it loses power (the short cut on 12-21 did not reset them); powered hours does not. A 23 in the powered-hours chart every 10-11 days is not an outage: the board's clock runs 0.4 % slow (11-18, 11-29, 12-09 with no board reset). An outage shows as fewer hours AND a board reset. The four
+              dispense counters step once per dispense (GE's names; also checked
+              11-01 with a test at the dispenser).
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Thermistors
+            heading_style: title
+            icon: mdi:thermometer-lines
+          - type: tile
+            entity: sensor.fridge_thermistor_check
+            name: Thermistor check
+          - type: entities
+            state_color: false
+            entities:
+              - entity: sensor.ge_profile_fridge_freezer_evaporator_temperature
+                name: Freezer coil (0x1271)
+              - entity: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+                name: Fresh food coil (0x1275)
+              - entity: sensor.ge_profile_fridge_freezer_thermistor
+                name: Freezer control sensor (0x1270)
+              - entity: sensor.ge_profile_fridge_probe_0x126f
+                name: Fresh food control sensor (0x126F)
+                icon: mdi:thermometer
+              - entity: sensor.ge_profile_fridge_convertible_drawer_thermistor
+                name: Drawer (0x12F1)
+              - entity: sensor.ge_profile_fridge_probe_0x127d
+                name: Icemaker mold (0x127D)
+                icon: mdi:thermometer
+              - entity: sensor.ge_profile_fridge_probe_0x12f2
+                name: Ice box (0x12F2)
+                icon: mdi:thermometer
+              - entity: sensor.ge_profile_fridge_ambient_temperature
+                name: Kitchen (0x1272)
+

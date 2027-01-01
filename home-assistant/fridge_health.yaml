@@ -1,0 +1,739 @@
+template:
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.ge_profile_fridge_freezer_thermistor
+          - sensor.ge_profile_fridge_probe_0x126f
+          - sensor.ge_profile_fridge_freezer_evaporator_temperature
+          - sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+          - sensor.ge_profile_fridge_convertible_drawer_thermistor
+          - sensor.ge_profile_fridge_cumulative_energy
+          - sensor.ge_profile_fridge_grid_cooling_mode
+        not_from: ["unavailable", "unknown"]
+        not_to: ["unavailable", "unknown"]
+        id: data
+      - trigger: event
+        event_type: event_template_reloaded
+        id: seed
+    sensor:
+      - name: Fridge Bus Last Data
+        unique_id: fridge_bus_last_data
+        device_class: timestamp
+        icon: mdi:heart-pulse
+        state: >-
+          {%- if trigger.id == 'data' or (this.state | as_datetime(none)) is none -%}
+            {{ now().isoformat() }}
+          {%- else -%}
+            {{ this.state }}
+          {%- endif -%}
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_defrost_stage
+        from: ["0", "1", "2"]
+        to: "3"
+        id: start
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_defrost_stage
+        from: ["3", "4", "5"]
+        to: "0"
+        id: end
+      - trigger: state
+        entity_id: binary_sensor.ge_profile_fridge_freezer_defrost_heater
+        from: "off"
+        to: "on"
+        id: heat_on
+      - trigger: state
+        entity_id: binary_sensor.ge_profile_fridge_freezer_defrost_heater
+        from: "on"
+        to: "off"
+        id: heat_off
+      - trigger: state
+        entity_id: binary_sensor.ge_profile_fridge_fresh_food_defrost_heater
+        from: "off"
+        to: "on"
+        id: ff_heat_on
+      - trigger: state
+        entity_id: binary_sensor.ge_profile_fridge_fresh_food_defrost_heater
+        from: "on"
+        to: "off"
+        id: ff_heat_off
+      - trigger: numeric_state
+        entity_id: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+        above: 40
+        id: ff40
+      - trigger: numeric_state
+        entity_id: sensor.ge_profile_fridge_defrost_clock
+        below: 3600
+        id: clock_low
+      - trigger: event
+        event_type: event_template_reloaded
+        id: reload
+    sensor:
+      - name: Fridge Last Defrost
+        unique_id: fridge_last_defrost
+        device_class: timestamp
+        icon: mdi:snowflake-melt
+        state: >-
+          {%- set prev = this.state | as_datetime(none) -%}
+          {%- if trigger.id == 'start' -%}{{ now().isoformat() }}
+          {%- else -%}{{ prev.isoformat() if prev is not none else none }}{%- endif -%}
+        attributes:
+          length_min: >-
+            {%- set st = this.state | as_datetime(none) -%}
+            {%- if trigger.id == 'start' -%}{{ none }}
+            {%- elif trigger.id == 'end' -%}
+              {{ ((now() - st).total_seconds() / 60) | round(1)
+                 if st is not none and (now() - st).total_seconds() < 10800 else none }}
+            {%- else -%}{{ this.attributes.length_min | default(none) }}{%- endif -%}
+          heater_on_at: >-
+            {%- if trigger.id == 'heat_on' -%}{{ now().isoformat() }}
+            {%- else -%}{{ this.attributes.heater_on_at | default('') }}{%- endif -%}
+          heater_min: >-
+            {%- set on = (this.attributes.heater_on_at | default('')) | as_datetime(none) -%}
+            {%- if trigger.id == 'heat_on' -%}{{ none }}
+            {%- elif trigger.id == 'heat_off' -%}
+              {{ ((now() - on).total_seconds() / 60) | round(1)
+                 if on is not none and (now() - on).total_seconds() < 7200 else none }}
+            {%- else -%}{{ this.attributes.heater_min | default(none) }}{%- endif -%}
+          ff_heater_on_at: >-
+            {%- if trigger.id == 'ff_heat_on' -%}{{ now().isoformat() }}
+            {%- else -%}{{ this.attributes.ff_heater_on_at | default('') }}{%- endif -%}
+          ff_heater_min: >-
+            {%- set on = (this.attributes.ff_heater_on_at | default('')) | as_datetime(none) -%}
+            {%- if trigger.id == 'ff_heat_on' -%}{{ none }}
+            {%- elif trigger.id == 'ff_heat_off' -%}
+              {{ ((now() - on).total_seconds() / 60) | round(1)
+                 if on is not none and (now() - on).total_seconds() < 7200 else none }}
+            {%- else -%}{{ this.attributes.ff_heater_min | default(none) }}{%- endif -%}
+          ff_thaw_min: >-
+            {%- set st = this.state | as_datetime(none) -%}
+            {%- set cur = this.attributes.ff_thaw_min | default(none) -%}
+            {%- if trigger.id == 'start' -%}{{ none }}
+            {%- elif trigger.id == 'ff40' and cur is none and st is not none
+                     and (now() - st).total_seconds() < 7200 -%}
+              {{ ((now() - st).total_seconds() / 60) | round(1) }}
+            {%- else -%}{{ cur }}{%- endif -%}
+          long_streak: >-
+            {%- set st = this.state | as_datetime(none) -%}
+            {%- set streak = this.attributes.long_streak | default(0) | int(0) -%}
+            {%- if trigger.id == 'end' and st is not none and (now() - st).total_seconds() < 10800 -%}
+              {{ streak + 1 if (now() - st).total_seconds() / 60 > 56 else 0 }}
+            {%- else -%}{{ streak }}{%- endif -%}
+          prev_start: >-
+            {%- set prev = this.state | as_datetime(none) -%}
+            {%- if trigger.id == 'start' and prev is not none -%}{{ prev.isoformat() }}
+            {%- else -%}{{ this.attributes.prev_start | default('') }}{%- endif -%}
+          timer_reset_at: >-
+            {%- set st = this.state | as_datetime(none) -%}
+            {%- if trigger.id == 'start' -%}{{ '' }}
+            {%- elif trigger.id == 'clock_low' and trigger.from_state is not none and trigger.to_state is not none
+                   and trigger.from_state.state | is_number and trigger.to_state.state | is_number
+                   and trigger.from_state.state | float - trigger.to_state.state | float >= 3600
+                   and (st is none or (now() - st).total_seconds() > 10800) -%}
+              {{ now().isoformat() }}
+            {%- else -%}{{ this.attributes.timer_reset_at | default('') }}{%- endif -%}
+  - sensor:
+      - name: Fridge Defrost Clock To Go
+        unique_id: fridge_defrost_clock_to_go
+        unit_of_measurement: h
+        device_class: duration
+        state_class: measurement
+        icon: mdi:timer-sand
+        availability: >-
+          {{ has_value('sensor.ge_profile_fridge_defrost_clock')
+             and has_value('sensor.ge_profile_fridge_defrost_clock_target')
+             and has_value('sensor.fridge_fresh_food_doors_open_since_defrost')
+             and has_value('sensor.fridge_freezer_door_open_since_defrost') }}
+        state: >-
+          {%- set c = states('sensor.ge_profile_fridge_defrost_clock') | float(0) -%}
+          {%- set t = states('sensor.ge_profile_fridge_defrost_clock_target') | float(0) * 60 -%}
+          {%- set held = (3600 * (99.1 * (states('sensor.fridge_fresh_food_doors_open_since_defrost') | float(0))
+                                  + 367.7 * (states('sensor.fridge_freezer_door_open_since_defrost') | float(0)))) if c < 43200 else 0 -%}
+          {{ (([t - c - held, 0] | max) / 3600) | round(2) }}
+        attributes:
+          held_door_time_h: >-
+            {%- set c = states('sensor.ge_profile_fridge_defrost_clock') | float(0) -%}
+            {{ ((99.1 * (states('sensor.fridge_fresh_food_doors_open_since_defrost') | float(0))
+                 + 367.7 * (states('sensor.fridge_freezer_door_open_since_defrost') | float(0))) if c < 43200 else 0) | round(2) }}
+          board_clock_to_go_h: >-
+            {%- set c = states('sensor.ge_profile_fridge_defrost_clock') | float(0) -%}
+            {%- set t = states('sensor.ge_profile_fridge_defrost_clock_target') | float(0) * 60 -%}
+            {{ (([t - c, 0] | max) / 3600) | round(2) }}
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.ge_profile_fridge_defrost_clock
+          - sensor.ge_profile_fridge_defrost_clock_target
+          - sensor.fridge_last_defrost
+          - sensor.fridge_fresh_food_doors_open_since_defrost
+          - sensor.fridge_freezer_door_open_since_defrost
+        id: change
+      - trigger: state
+        entity_id:
+          - sensor.fridge_compressor_run_24h
+          - sensor.fridge_fresh_food_doors_open_24h
+          - sensor.fridge_freezer_door_open_24h
+        from: ["unavailable", "unknown"]
+        id: input_back
+      - trigger: event
+        event_type: event_template_reloaded
+        id: reload
+    sensor:
+      - name: Fridge Next Defrost
+        unique_id: fridge_next_defrost
+        device_class: timestamp
+        icon: mdi:snowflake-melt
+        state: >-
+          {%- set c = states('sensor.ge_profile_fridge_defrost_clock') | float(none) -%}
+          {%- set tm = states('sensor.ge_profile_fridge_defrost_clock_target') | float(none) -%}
+          {%- set run = states('sensor.fridge_compressor_run_24h') | float(none) -%}
+          {%- set ff24 = states('sensor.fridge_fresh_food_doors_open_24h') | float(none) -%}
+          {%- set fz24 = states('sensor.fridge_freezer_door_open_24h') | float(none) -%}
+          {#- an input missing (reload / restart / bridge offline): keep the last estimate -#}
+          {%- if c is none or tm is none or run is none or ff24 is none or fz24 is none
+                or not has_value('sensor.fridge_fresh_food_doors_open_since_defrost')
+                or not has_value('sensor.fridge_freezer_door_open_since_defrost') -%}{{ this.state if this.state | as_datetime(none) is not none else none }}
+          {%- elif run <= 0 or c >= tm * 60 - 60 -%}{{ none }}
+          {%- else -%}
+            {%- set held = (3600 * (99.1 * (states('sensor.fridge_fresh_food_doors_open_since_defrost') | float(0))
+                                    + 367.7 * (states('sensor.fridge_freezer_door_open_since_defrost') | float(0)))) if c < 43200 else 0 -%}
+            {%- set rate = run / 100 + (99.1 * ff24 + 367.7 * fz24) / 24 -%}
+            {%- set sec = ([tm * 60 - c - held, 0] | max) / rate -%}
+            {%- set sec = ([sec, (43200 - c) / (run / 100)] | max) if c < 43200 else sec -%}
+            {%- set at = states.sensor.ge_profile_fridge_defrost_clock.last_changed -%}
+            {%- set e = at.astimezone(now().tzinfo) + timedelta(seconds=([sec, 604800] | min) | int) -%}
+            {{ e.replace(minute=(e.minute // 15) * 15, second=0, microsecond=0).isoformat() }}
+          {%- endif -%}
+        attributes:
+          rate_clock_h_per_h: >-
+            {%- set run = states('sensor.fridge_compressor_run_24h') | float(none) -%}
+            {%- set ff24 = states('sensor.fridge_fresh_food_doors_open_24h') | float(none) -%}
+            {%- set fz24 = states('sensor.fridge_freezer_door_open_24h') | float(none) -%}
+            {{ (run / 100 + (99.1 * ff24 + 367.7 * fz24) / 24) | round(2) if run is not none and ff24 is not none and fz24 is not none else none }}
+  - triggers:
+      - trigger: numeric_state
+        entity_id: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+        above: 32
+        id: warm
+      - trigger: event
+        event_type: event_template_reloaded
+        id: seed
+    sensor:
+      - name: Fridge FF Evaporator Last Above Freezing
+        unique_id: fridge_ff_evap_last_above_32
+        device_class: timestamp
+        icon: mdi:coolant-temperature
+        state: >-
+          {%- if trigger.id == 'warm' or (this.state | as_datetime(none)) is none -%}
+            {{ now().isoformat() }}
+          {%- else -%}{{ this.state }}{%- endif -%}
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+        not_to: ["unavailable", "unknown"]
+        id: coil
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_compressor_speed_hz
+        to: "0"
+        not_from: ["unavailable", "unknown"]
+        id: run_end
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.id == 'run_end'
+             or (trigger.to_state is not none and trigger.to_state.state | float(99) < 5
+                 and states('sensor.ge_profile_fridge_compressor_speed_hz') | float(0) > 0) }}
+    sensor:
+      - name: Fridge Fresh Food Coil Cold Runs
+        unique_id: fridge_ff_coil_cold_runs
+        icon: mdi:snowflake-alert
+        state: >-
+          {%- set n = this.state | int(0) -%}
+          {%- if trigger.id != 'run_end' -%}{{ n }}
+          {%- else -%}{{ n + 1 if this.attributes.run_low | default(none) is number else 0 }}{%- endif -%}
+        attributes:
+          run_low: >-
+            {%- set low = this.attributes.run_low | default(none) -%}
+            {%- if trigger.id == 'run_end' -%}{{ none }}
+            {%- else -%}
+              {%- set v = trigger.to_state.state | float -%}
+              {{ [low, v] | min if low is number else v }}
+            {%- endif -%}
+          last_low: >-
+            {%- set low = this.attributes.run_low | default(none) -%}
+            {{ low if trigger.id == 'run_end' and low is number else this.attributes.last_low | default(none) }}
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_compressor_speed_hz
+        to: "0"
+        not_from: ["unavailable", "unknown"]
+        id: rest
+      - trigger: event
+        event_type: event_template_reloaded
+        id: seed
+    sensor:
+      - name: Fridge Compressor Last Rest
+        unique_id: fridge_compressor_last_rest
+        device_class: timestamp
+        icon: mdi:sleep
+        state: >-
+          {%- if trigger.id == 'rest' or (this.state | as_datetime(none)) is none -%}
+            {{ now().isoformat() }}
+          {%- else -%}{{ this.state }}{%- endif -%}
+
+  - triggers:
+      - trigger: state
+        entity_id: binary_sensor.ge_profile_fridge_dispenser_water_running
+        from: "off"
+        to: "on"
+        id: "on"
+      - trigger: state
+        entity_id: binary_sensor.ge_profile_fridge_dispenser_water_running
+        from: "on"
+        to: "off"
+        id: "off"
+    actions:
+      - variables:
+          total: "{{ states('sensor.ge_profile_fridge_filtered_water_total') | float(none) }}"
+          at: "{{ trigger.to_state.last_changed.isoformat() }}"
+          started: "{{ state_attr('sensor.fridge_water_flow', 'pour_started') }}"
+          v0: "{{ state_attr('sensor.fridge_water_flow', 'total_at_start') }}"
+          before: "{{ state_attr('sensor.fridge_water_flow', 'recent') or [] }}"
+      - variables:
+          dur: >-
+            {%- set s = started | as_datetime(none) -%}
+            {{ ((trigger.to_state.last_changed - s).total_seconds() | round(1)) if trigger.id == 'off' and s is not none else none }}
+          oz: >-
+            {{ (((total - v0) * 128) | round(1)) if trigger.id == 'off' and total is number and v0 is number else none }}
+      - variables:
+          ok: >-
+            {{ dur is number and oz is number and dur >= 8 and dur <= 120 and oz >= 5
+               and (oz / dur) >= 0.05 and (oz / dur) <= 1.5 }}
+      - variables:
+          flow: "{{ ((oz / dur) | round(2)) if ok else none }}"
+      - variables:
+          recent: "{{ ((before + [flow])[-5:]) if ok else before }}"
+    sensor:
+      - name: Fridge Water Flow
+        unique_id: fridge_water_flow
+        unit_of_measurement: "oz/s"
+        state_class: measurement
+        icon: mdi:water-pump
+        state: >-
+          {%- set q = recent | sort -%}{%- set n = q | length -%}
+          {{ none if n == 0 else ((q[n // 2] if n % 2 else (q[n // 2 - 1] + q[n // 2]) / 2) | round(2)) }}
+        attributes:
+          recent: "{{ recent }}"
+          pour_started: "{{ at if trigger.id == 'on' else none }}"
+          total_at_start: "{{ total if trigger.id == 'on' else none }}"
+          last_pour_flow: "{{ flow if ok else state_attr('sensor.fridge_water_flow', 'last_pour_flow') }}"
+          last_pour_oz: "{{ oz if ok else state_attr('sensor.fridge_water_flow', 'last_pour_oz') }}"
+          last_pour_s: "{{ dur if ok else state_attr('sensor.fridge_water_flow', 'last_pour_s') }}"
+          last_pour_at: "{{ at if ok else state_attr('sensor.fridge_water_flow', 'last_pour_at') }}"
+
+  - sensor:
+      - name: Fridge Water Filter Days Left
+        unique_id: fridge_water_filter_days_left
+        device_class: duration
+        unit_of_measurement: d
+        icon: mdi:calendar-clock
+        availability: >-
+          {{ states('sensor.ge_profile_fridge_water_filter_volume_remaining') | is_number
+             and states('sensor.ge_profile_fridge_water_filter_age') | is_number }}
+        state: >-
+          {%- set vol = states('sensor.ge_profile_fridge_water_filter_volume_remaining') | float(0) -%}
+          {%- set age = states('sensor.ge_profile_fridge_water_filter_age') | int(0) -%}
+          {%- set time_left = [183 - age, 0] | max -%}
+          {%- set used = 100 - vol -%}
+          {{ [time_left, (vol * age / used) | round(0) | int] | min if age >= 7 and used > 0 else time_left }}
+
+  - sensor:
+      - name: Fridge Cooling Mode
+        unique_id: fridge_cooling_mode
+        icon: mdi:valve
+        state: >-
+          {%- set st = states('sensor.ge_profile_fridge_defrost_stage') -%}
+          {%- set c = states('sensor.ge_profile_fridge_compressor_speed_hz') -%}
+          {%- set s = states('sensor.ge_profile_fridge_grid_cooling_mode') -%}
+          {%- if st == '3' -%}Defrosting (heater on)
+          {%- elif st == '4' -%}Defrost: dwell (all off)
+          {%- elif st == '5' -%}Defrost: post-dwell (fans held)
+          {%- elif st in ['1', '2'] -%}Defrost: prechill
+          {%- elif st == '6' -%}Defrost disabled
+          {%- elif c == '0' -%}Compressor off
+          {%- elif s == '1' -%}Cooling fresh food (both coils)
+          {%- elif s == '2' -%}Cooling freezer only
+          {%- elif s == '3' -%}Cooling convertible drawer
+          {%- elif s == '0' -%}Compressor stopping
+          {%- else -%}Unknown (stage {{ st }}, compressor {{ c }}, mode {{ s }}){%- endif -%}
+        availability: >-
+          {{ has_value('sensor.ge_profile_fridge_defrost_stage')
+             and has_value('sensor.ge_profile_fridge_compressor_speed_hz')
+             and has_value('sensor.ge_profile_fridge_grid_cooling_mode') }}
+
+  - sensor:
+      - name: Fridge Compressor Run 24h
+        unique_id: fridge_compressor_run_24h
+        unit_of_measurement: "%"
+        state_class: measurement
+        icon: mdi:engine
+        state: "{{ (100 - states('sensor.fridge_compressor_off_24h') | float(0)) | round(1) }}"
+        availability: "{{ has_value('sensor.fridge_compressor_off_24h') }}"
+
+      - name: Fridge Thermistor Check
+        unique_id: fridge_thermistor_check
+        icon: mdi:thermometer-check
+        state: >-
+          {%- set p = 'sensor.ge_profile_fridge_' -%}
+          {%- set bus_ok = now() - (states('sensor.fridge_bus_last_data') | as_datetime(now())) < timedelta(minutes=30) -%}
+          {%- set ns = namespace(bad=[]) -%}
+          {%- for id, name, hrs in [
+                ('freezer_evaporator_temperature', 'Freezer coil', 3),
+                ('fresh_food_evaporator_temperature', 'Fresh food coil', 3),
+                ('freezer_thermistor', 'Freezer control sensor', 3),
+                ('probe_0x126f', 'Fresh food control sensor', 3),
+                ('convertible_drawer_thermistor', 'Drawer', 12),
+                ('probe_0x127d', 'Icemaker mold', 6),
+                ('probe_0x12f2', 'Ice box', 6),
+                ('probe_0x1272', 'Kitchen', 0)] -%}
+            {%- set s = states[p ~ id] -%}
+            {%- if s is none or s.state in ['unavailable', 'unknown'] -%}
+              {%- set ns.bad = ns.bad + [name ~ ': no reading'] -%}
+            {%- elif s.state | float(999) < -40 or s.state | float(999) > 140 -%}
+              {%- set ns.bad = ns.bad + [name ~ ': ' ~ s.state ~ ' F (open or shorted?)'] -%}
+            {%- elif hrs > 0 and bus_ok and now() - s.last_changed > timedelta(hours=hrs) -%}
+              {%- set ns.bad = ns.bad + [name ~ ': stuck ' ~ ((now() - s.last_changed).total_seconds() / 3600) | round(1) ~ ' h'] -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.bad | join('; ') if ns.bad else 'OK' }}
+        availability: "{{ is_state('binary_sensor.fridge_bridge_online', 'on') }}"
+
+    binary_sensor:
+
+      - name: Fridge Condenser Fan Stopped
+        unique_id: fridge_condenser_fan_stopped
+        device_class: problem
+        icon: mdi:fan-alert
+        delay_on:
+          minutes: 30
+        state: >-
+          {{ states('sensor.ge_profile_fridge_condenser_fan_speed') | float(-1) == 0
+             and states('sensor.ge_profile_fridge_compressor_speed_hz') | float(0) > 0 }}
+        availability: >-
+          {{ has_value('sensor.ge_profile_fridge_condenser_fan_speed')
+             and has_value('sensor.ge_profile_fridge_compressor_speed_hz') }}
+      - name: Fridge Freezer Fan Stopped
+        unique_id: fridge_ice_box_fan_stopped
+        device_class: problem
+        icon: mdi:fan-alert
+        delay_on:
+          minutes: 30
+        state: >-
+          {{ states('sensor.ge_profile_fridge_freezer_fan_speed') | float(-1) == 0
+             and is_state('sensor.ge_profile_fridge_defrost_stage', '0')
+             and states('sensor.ge_profile_fridge_compressor_speed_hz') | float(0) > 0 }}
+        availability: >-
+          {{ has_value('sensor.ge_profile_fridge_freezer_fan_speed')
+             and has_value('sensor.ge_profile_fridge_defrost_stage')
+             and has_value('sensor.ge_profile_fridge_compressor_speed_hz') }}
+
+      - name: Fridge Fresh Food Side Door Open
+        unique_id: fridge_ff_side_door_open
+        device_class: door
+        state: >-
+          {{ is_state('binary_sensor.ge_profile_fridge_fresh_food_door_left', 'on')
+             or is_state('binary_sensor.ge_profile_fridge_fresh_food_door_right', 'on')
+             or is_state('binary_sensor.ge_profile_fridge_door_in_door', 'on')
+             or is_state('binary_sensor.ge_profile_fridge_convertible_drawer', 'on') }}
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_icemaker_harvests
+        not_from: ["unavailable", "unknown"]
+        not_to: ["unavailable", "unknown"]
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and trigger.from_state.state | is_number and trigger.to_state.state | is_number
+             and trigger.to_state.state | int != trigger.from_state.state | int }}
+    sensor:
+      - name: Fridge Ice Cycle Minutes
+        unique_id: fridge_ice_cycle_minutes
+        unit_of_measurement: min
+        icon: mdi:timer-sand
+        state: >-
+          {%- set last = (this.attributes.last_harvest | default('')) | as_datetime(none) -%}
+          {%- if last is not none and trigger.to_state.state | int > trigger.from_state.state | int -%}
+            {{ ((now() - last).total_seconds() / 60) | round(0) | int }}
+          {%- else -%}{{ this.state if this.state | is_number else none }}{%- endif -%}
+        attributes:
+          last_harvest: >-
+            {{ now().isoformat() if trigger.to_state.state | int > trigger.from_state.state | int else '' }}
+          recent: >-
+            {%- set last = (this.attributes.last_harvest | default('')) | as_datetime(none) -%}
+            {%- set r = this.attributes.recent | default([]) | list -%}
+            {%- if last is not none and trigger.to_state.state | int > trigger.from_state.state | int -%}
+              {%- set r = (r + [((now() - last).total_seconds() / 60) | round(0) | int])[-12:] -%}
+            {%- endif -%}
+            {{ r }}
+
+  - triggers:
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_defrost_stage
+        from: ["3", "4", "5"]
+        to: "0"
+        id: defrost_end
+      - trigger: state
+        entity_id: sensor.ge_profile_fridge_freezer_thermistor
+        not_to: ["unavailable", "unknown"]
+        id: air
+    sensor:
+      - name: Fridge Defrost Recovery Minutes
+        unique_id: fridge_defrost_recovery_minutes
+        unit_of_measurement: min
+        icon: mdi:timer-refresh-outline
+        state: >-
+          {%- set off = (this.attributes.defrost_end_at | default('')) | as_datetime(none) -%}
+          {%- set goal = states('number.ge_profile_fridge_freezer_setpoint') | float(0) + 5 -%}
+          {%- if trigger.id == 'air' and off is not none and trigger.to_state.state | float(999) <= goal -%}
+            {{ ((now() - off).total_seconds() / 60) | round(0) | int }}
+          {%- else -%}{{ this.state if this.state | is_number else none }}{%- endif -%}
+        attributes:
+          defrost_end_at: >-
+            {%- set off = (this.attributes.defrost_end_at | default('')) | as_datetime(none) -%}
+            {%- set goal = states('number.ge_profile_fridge_freezer_setpoint') | float(0) + 5 -%}
+            {%- if trigger.id == 'defrost_end' -%}{{ now().isoformat() }}
+            {%- elif off is not none and (trigger.to_state.state | float(999) <= goal
+                     or now() - off > timedelta(hours=6)) -%}
+            {%- else -%}{{ this.attributes.defrost_end_at | default('') }}{%- endif -%}
+          gave_up: >-
+            {%- set off = (this.attributes.defrost_end_at | default('')) | as_datetime(none) -%}
+            {%- set goal = states('number.ge_profile_fridge_freezer_setpoint') | float(0) + 5 -%}
+            {%- if trigger.id == 'defrost_end' -%}{{ false }}
+            {%- elif off is not none and trigger.to_state.state | float(999) > goal
+                     and now() - off > timedelta(hours=6) -%}{{ true }}
+            {%- else -%}{{ this.attributes.gave_up | default(false) }}{%- endif -%}
+
+sensor:
+  - platform: history_stats
+    name: Fridge Compressor Off 24h
+    unique_id: fridge_compressor_off_24h
+    entity_id: sensor.ge_profile_fridge_compressor_speed_hz
+    state: "0"
+    type: ratio
+    end: "{{ now() }}"
+    duration:
+      hours: 24
+
+  - platform: history_stats
+    name: Fridge Compressor High Speed 24h
+    unique_id: fridge_compressor_high_speed_24h
+    entity_id: sensor.ge_profile_fridge_compressor_speed_hz
+    state: ["116", "120"]
+    type: ratio
+    end: "{{ now() }}"
+    duration:
+      hours: 24
+  - platform: history_stats
+    name: Fridge Compressor Top Speed 24h
+    unique_id: fridge_compressor_top_speed_24h
+    entity_id: sensor.ge_profile_fridge_compressor_speed_hz
+    state: "120"
+    type: ratio
+    end: "{{ now() }}"
+    duration:
+      hours: 24
+
+  - platform: history_stats
+    name: Fridge Fresh Food Doors Open Today
+    unique_id: fridge_ff_doors_open_today
+    entity_id: binary_sensor.fridge_fresh_food_side_door_open
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Fresh Food Door Openings Today
+    unique_id: fridge_ff_door_openings_today
+    entity_id: binary_sensor.fridge_fresh_food_side_door_open
+    state: "on"
+    type: count
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Freezer Door Open Today
+    unique_id: fridge_fz_door_open_today
+    entity_id: binary_sensor.ge_profile_fridge_freezer_door
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Freezer Door Openings Today
+    unique_id: fridge_fz_door_openings_today
+    entity_id: binary_sensor.ge_profile_fridge_freezer_door
+    state: "on"
+    type: count
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Right Door Open Today
+    unique_id: fridge_right_door_open_today
+    entity_id: binary_sensor.ge_profile_fridge_fresh_food_door_right
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Right Door Openings Today
+    unique_id: fridge_right_door_openings_today
+    entity_id: binary_sensor.ge_profile_fridge_fresh_food_door_right
+    state: "on"
+    type: count
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Left Door Open Today
+    unique_id: fridge_left_door_open_today
+    entity_id: binary_sensor.ge_profile_fridge_fresh_food_door_left
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Left Door Openings Today
+    unique_id: fridge_left_door_openings_today
+    entity_id: binary_sensor.ge_profile_fridge_fresh_food_door_left
+    state: "on"
+    type: count
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Door-in-Door Open Today
+    unique_id: fridge_door_in_door_open_today
+    entity_id: binary_sensor.ge_profile_fridge_door_in_door
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Door-in-Door Openings Today
+    unique_id: fridge_door_in_door_openings_today
+    entity_id: binary_sensor.ge_profile_fridge_door_in_door
+    state: "on"
+    type: count
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Drawer Open Today
+    unique_id: fridge_drawer_open_today
+    entity_id: binary_sensor.ge_profile_fridge_convertible_drawer
+    state: "on"
+    type: time
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Drawer Openings Today
+    unique_id: fridge_drawer_openings_today
+    entity_id: binary_sensor.ge_profile_fridge_convertible_drawer
+    state: "on"
+    type: count
+    start: "{{ today_at() }}"
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Fresh Food Doors Open 24h
+    unique_id: fridge_ff_doors_open_24h
+    entity_id: binary_sensor.fridge_fresh_food_side_door_open
+    state: "on"
+    type: time
+    end: "{{ now() }}"
+    duration:
+      hours: 24
+  - platform: history_stats
+    name: Fridge Freezer Door Open 24h
+    unique_id: fridge_fz_door_open_24h
+    entity_id: binary_sensor.ge_profile_fridge_freezer_door
+    state: "on"
+    type: time
+    end: "{{ now() }}"
+    duration:
+      hours: 24
+  - platform: history_stats
+    name: Fridge Fresh Food Doors Open Since Defrost
+    unique_id: fridge_ff_doors_open_since_defrost
+    entity_id: binary_sensor.fridge_fresh_food_side_door_open
+    state: "on"
+    type: time
+    start: >-
+      {%- set st = states('sensor.fridge_last_defrost') | as_datetime(none) -%}
+      {%- set ln = state_attr('sensor.fridge_last_defrost', 'length_min') | float(none) -%}
+      {%- set rb = state_attr('sensor.fridge_last_defrost', 'timer_reset_at') | as_datetime(none) -%}
+      {%- set r = (st + timedelta(minutes=ln - 10)) if st is not none and ln is not none else st -%}
+      {%- set r = rb if rb is not none and (r is none or rb > r) else r -%}
+      {%- set lim = now() - timedelta(seconds=1) -%}
+      {%- if not has_value('sensor.fridge_last_defrost') -%}{{ now() + timedelta(days=1) }}
+      {%- else -%}{{ r if r is not none and r < lim else lim }}{%- endif -%}
+    end: "{{ now() }}"
+  - platform: history_stats
+    name: Fridge Freezer Door Open Since Defrost
+    unique_id: fridge_fz_door_open_since_defrost
+    entity_id: binary_sensor.ge_profile_fridge_freezer_door
+    state: "on"
+    type: time
+    start: >-
+      {%- set st = states('sensor.fridge_last_defrost') | as_datetime(none) -%}
+      {%- set ln = state_attr('sensor.fridge_last_defrost', 'length_min') | float(none) -%}
+      {%- set rb = state_attr('sensor.fridge_last_defrost', 'timer_reset_at') | as_datetime(none) -%}
+      {%- set r = (st + timedelta(minutes=ln - 10)) if st is not none and ln is not none else st -%}
+      {%- set r = rb if rb is not none and (r is none or rb > r) else r -%}
+      {%- set lim = now() - timedelta(seconds=1) -%}
+      {%- if not has_value('sensor.fridge_last_defrost') -%}{{ now() + timedelta(days=1) }}
+      {%- else -%}{{ r if r is not none and r < lim else lim }}{%- endif -%}
+    end: "{{ now() }}"
+
+  - platform: statistics
+    name: Fridge Freezer Coil Low 24h
+    unique_id: fridge_freezer_coil_low_24h
+    entity_id: sensor.ge_profile_fridge_freezer_evaporator_temperature
+    state_characteristic: value_min
+    max_age:
+      hours: 24
+    sampling_size: 3000
+    keep_last_sample: true
+    precision: 1
+  - platform: statistics
+    name: Fridge Fresh Food Coil Low 24h
+    unique_id: fridge_ff_coil_low_24h
+    entity_id: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+    state_characteristic: value_min
+    max_age:
+      hours: 24
+    sampling_size: 3000
+    keep_last_sample: true
+    precision: 1
+
+  - platform: statistics
+    name: Fridge Ice Harvests 24h
+    unique_id: fridge_ice_harvests_24h
+    entity_id: sensor.ge_profile_fridge_icemaker_harvests
+    state_characteristic: change
+    max_age:
+      hours: 24
+    sampling_size: 500
+    keep_last_sample: true
+    precision: 0
+  - platform: statistics
+    name: Fridge Energy 24h
+    unique_id: fridge_energy_24h
+    entity_id: sensor.ge_profile_fridge_cumulative_energy
+    state_characteristic: change
+    max_age:
+      hours: 24
+    sampling_size: 3000
+    keep_last_sample: true
+    precision: 0
+

@@ -1,0 +1,276 @@
+  - title: Fridge Health
+    path: fridge-health
+    icon: mdi:stethoscope
+    type: sections
+    max_columns: 3
+    sections:
+      - type: grid
+        cards:
+          - type: heading
+            heading: Is it healthy?
+            heading_style: title
+            icon: mdi:stethoscope
+          - type: markdown
+            content: |
+              {%- set n = now() -%}
+              {%- macro ago(e) -%}{%- set t = states(e) | as_datetime(none) -%}{{ ((n - t).total_seconds() / 3600) | round(1) if t else none }}{%- endmacro -%}
+              {%- set bus = states('sensor.fridge_bus_last_data') | as_datetime(none) -%}
+              {%- set busm = ((n - bus).total_seconds() / 60) | round(0) | int if bus else 999 -%}
+              {%- set dh = ago('sensor.fridge_last_defrost') | float(999) -%}
+              {%- set dl = state_attr('sensor.fridge_last_defrost', 'length_min') -%}
+              {%- set dhm = state_attr('sensor.fridge_last_defrost', 'heater_min') -%}
+              {%- set ffh = ago('sensor.fridge_ff_evaporator_last_above_freezing') | float(999) -%}
+              {%- set rh = ago('sensor.fridge_compressor_last_rest') | float(999) -%}
+              {%- set off = states('sensor.fridge_compressor_off_24h') | float(-1) -%}
+              {%- set tg = states('sensor.fridge_defrost_clock_to_go') -%}
+              {%- set nd = states('sensor.fridge_next_defrost') | as_datetime(none) -%}
+              {%- set held = state_attr('sensor.fridge_defrost_clock_to_go', 'held_door_time_h') | float(0) -%}
+              | Check | Now | Normal here |
+              |---|---|---|
+              | Bus data | {{ '✅' if busm < 30 else '⚠️' }} {{ busm }} min ago | < 8 min (alert at 30) |
+              | Last defrost | {{ '✅' if dh < 168 else '⚠️' }} {{ dh }} h ago, {{ (dl ~ ' min') if dl is number else 'length —' }}, freezer heater {{ (dhm ~ ' min') if dhm is number else '—' }} | every 28.7–69.3 h, 42–52 min, heater 25–35; sooner and shorter after one GE judges abnormal (12-17: 18.9 h, 40.4 min, heater 23.3) |
+              | Next defrost | {{ tg if tg | is_number else '—' }} h of defrost clock to go{{ (' (after ' ~ held ~ ' h of door time the fridge has not added yet)') if held > 0 else '' }}{{ (', estimate ' ~ as_timestamp(nd) | timestamp_custom('%a %H:%M')) if nd else '' }} | starts when the clock reaches 72 h; door time speeds it up. The estimate uses the last 24 h's pace: off by 2–10 h on average over 13 defrosts 11-13..12-08 (worst 28 h) |
+              | GE's own defrost verdict | {% set tgt = states('sensor.ge_profile_fridge_defrost_clock_target') -%}{{ (('✅ normal (72 h countdown)' if tgt | float(0) >= 4320 else '⚠️ GE judged the last defrost abnormal: next one after ' ~ ((tgt | float(0)) / 60) | round(0) | int ~ ' h of defrost clock')) if tgt | is_number else '—' }} | GE's defrost countdown target: 4320 min (72 h) is normal. GE cuts it after a defrost it judges abnormal (12-16: to 720 min, next defrost 18.9 h later). That one was the fresh-food side: its heater passed 28 min. GE's own flag 0x12B1 covers only the freezer side and was rightly off |
+              | FF coil thaw | {{ '✅' if ffh < 6 else '⚠️' }} {{ ffh }} h ago | about every 30 min (longest 1.6 h, 11-10..11-20) |
+              | Compressor rest | {{ '✅' if rh < 12 else '⚠️' }} {{ rh }} h ago | about every 1 h (longest 7.5 h, 11-10..11-20) |
+              | Freezer target | {% if states('sensor.ge_profile_fridge_probe_0x1291') | is_number %}{{ states('sensor.ge_profile_fridge_probe_0x1291') | float(0) | round(0) | int }} °F — {{ 'making ice (setting − 3 °F)' if states('sensor.ge_profile_fridge_probe_0x1291') | float(0) < states('number.ge_profile_fridge_freezer_setpoint') | float(0) else 'bucket full, icemaker idle' }}{% else %}— (no reading){% endif %} | −3 making ice, 0 idle |
+              | Compressor off, 24 h | {{ '✅' if off >= 8 else '⚠️' }} {{ off }} % | 12–36 % (10-29..11-20; 5 % on 10-31, when it ran nonstop) |
+          - type: tile
+            entity: sensor.fridge_cooling_mode
+            name: Doing now
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: sensor.fridge_compressor_off_24h
+            name: Compressor off (24 h)
+          - type: tile
+            entity: sensor.fridge_last_defrost
+            name: Last defrost
+          - type: tile
+            entity: sensor.fridge_next_defrost
+            name: Next defrost (estimate)
+          - type: tile
+            entity: sensor.fridge_defrost_clock_to_go
+            name: Defrost clock to go
+          - type: tile
+            entity: sensor.fridge_ff_evaporator_last_above_freezing
+            name: FF coil last thawed
+          - type: tile
+            entity: sensor.fridge_compressor_last_rest
+            name: Compressor last rested
+          - type: tile
+            entity: sensor.fridge_bus_last_data
+            name: Last bus data
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Cooling cycle
+            heading_style: title
+            icon: mdi:valve
+          - type: history-graph
+            title: What the compressor is doing (24 h)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.fridge_cooling_mode
+                name: Mode
+          - type: statistics-graph
+            title: Energy per day
+            entities:
+              - entity: sensor.ge_profile_fridge_cumulative_energy
+                name: Energy
+            stat_types:
+              - change
+            period: day
+            days_to_show: 30
+            chart_type: bar
+          - type: markdown
+            content: >-
+              Normal: **1.6–3.0 kWh/day** (11-03..11-20). While making ice the
+              fridge draws 107–149 W; with the icemaker idle, 46–66 W. A rising
+              trend with the same use and the same ice-making points at
+              condenser coils, the condenser fan or a door gasket.
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Defrost & evaporators
+            heading_style: title
+            icon: mdi:snowflake-melt
+          - type: history-graph
+            title: Evaporator coils (72 h)
+            hours_to_show: 72
+            entities:
+              - entity: sensor.ge_profile_fridge_freezer_evaporator_temperature
+                name: Freezer coil
+              - entity: sensor.ge_profile_fridge_fresh_food_evaporator_temperature
+                name: Fresh food coil
+          - type: markdown
+            content: >-
+              Healthy: the **fresh food coil** pops above 32 °F about every 30 min
+              (fan-only thaw). The **freezer coil** spikes to ~60 °F once every
+              1¼–3 days, 28.7–69.3 h (heated defrost; GE stops the heater at 59 °F), sooner after one GE judges abnormal (18.9 h on 12-17).
+              **Freezer heater minutes** come from the fridge's own heater signal
+              (on when the compressor stops, off at 59 °F): normal 25–35. GE's manual
+              says 32, but up to 34.8 min was never judged abnormal. The 12-16 abnormal defrost was the **fresh-food** heater passing 28 min (normal 22–25). **FF coil to
+              40 °F** is the minutes from the defrost start until the fresh-food coil
+              passes 40 °F once its frost has melted: normal 20.5–25.0.
+          - type: tile
+            entity: binary_sensor.ge_profile_fridge_freezer_defrost_heater
+            name: Freezer defrost heater
+          - type: tile
+            entity: sensor.ge_profile_fridge_defrost_clock_target
+            name: GE defrost target
+          - type: tile
+            entity: sensor.ge_profile_fridge_last_defrost_type
+            name: Last defrost type
+          - type: tile
+            entity: sensor.fridge_last_defrost
+            name: Freezer heater (min)
+            state_content: heater_min
+          - type: tile
+            entity: sensor.fridge_last_defrost
+            name: FF coil to 40 °F (min)
+            state_content: ff_thaw_min
+          - type: tile
+            entity: sensor.ge_profile_fridge_freezer_defrost_peak
+            name: Freezer coil peak
+          - type: tile
+            entity: sensor.ge_profile_fridge_fresh_food_defrost_peak
+            name: Fresh food coil peak
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Compartments
+            heading_style: title
+            icon: mdi:thermometer
+          - type: history-graph
+            title: Compartment air sensors (24 h)
+            hours_to_show: 24
+            entities:
+              - entity: sensor.ge_profile_fridge_probe_0x126f
+                name: Fresh food control sensor
+              - entity: sensor.ge_profile_fridge_convertible_drawer_thermistor
+                name: Drawer
+              - entity: sensor.ge_profile_fridge_freezer_thermistor
+                name: Freezer
+              - entity: sensor.ge_profile_fridge_ambient_temperature
+                name: Kitchen (ambient)
+          - type: tile
+            entity: sensor.ge_profile_fridge_ambient_humidity
+            name: Kitchen humidity
+          - type: tile
+            entity: sensor.ge_profile_fridge_ambient_temperature
+            name: Kitchen temperature
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Icemaker & freezer target
+            heading_style: title
+            icon: mdi:cube-outline
+          - type: tile
+            entity: binary_sensor.ge_profile_fridge_ice_bucket_full
+            name: Ice bucket full
+          - type: tile
+            entity: switch.ge_profile_fridge_ice_maker
+            name: Icemaker on
+          - type: tile
+            entity: binary_sensor.ge_profile_fridge_freezer_ice_rate_active
+            name: Ice rate active (GE)
+          - type: tile
+            entity: sensor.ge_profile_fridge_probe_0x1291
+            name: Freezer target
+            icon: mdi:snowflake-thermometer
+          - type: tile
+            entity: sensor.ge_profile_fridge_probe_0x12b5
+            name: Fresh food target
+            icon: mdi:thermometer-check
+          - type: tile
+            entity: sensor.ge_profile_fridge_probe_0x127d
+            name: Icemaker mold
+            icon: mdi:thermometer
+          - type: tile
+            entity: sensor.ge_profile_fridge_probe_0x12f2
+            name: Ice box
+            icon: mdi:cube-outline
+          - type: history-graph
+            title: Ice bucket vs freezer target (72 h)
+            hours_to_show: 72
+            entities:
+              - entity: binary_sensor.ge_profile_fridge_ice_bucket_full
+                name: Bucket full
+              - entity: sensor.ge_profile_fridge_probe_0x1291
+                name: Freezer target
+          - type: markdown
+            content: >-
+              **The icemaker changes the freezer's target.** While it is making
+              ice, the fridge runs the freezer **3 °F colder than your setting**
+              (−3 °F instead of 0 °F). Once the bucket has been full for about
+              **2 hours** it goes back to your setting, and within about
+              **8 minutes** of ice being taken it drops to −3 again (4 days of
+              history, 2026-09-25 → 09-29). So a long compressor rest with the
+              target at 0 and the freezer below it is normal.
+              **Ice rate active (GE)** is the fridge's own flag 0x12A6. It read
+              Off on 11-11 while the target was −3 and ice was being made, so it
+              is not the same thing as the −3 target; what turns it on is not
+              known yet.
+
+      - type: grid
+        cards:
+          - type: heading
+            heading: Bridge link
+            heading_style: title
+            icon: mdi:access-point-network
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_last_drop
+            name: Last drop
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_wifi_signal
+            name: WiFi signal
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_wifi_access_point
+            name: Access point
+            grid_options:
+              columns: 12
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_mqtt_reconnects
+            name: MQTT reconnects
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_wifi_disconnects
+            name: WiFi disconnects
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_publish_stalls
+            name: Publish stalls
+          - type: tile
+            entity: sensor.ge_profile_fridge_stage_before_last_reset
+            name: Stage before last reset
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_reset_reason
+            name: Reset reason
+          - type: tile
+            entity: sensor.ge_profile_fridge_firmware_version
+            name: Firmware
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_boot_count
+            name: Bridge restarts
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_free_memory
+            name: Free memory
+          - type: tile
+            entity: sensor.ge_profile_fridge_bridge_lowest_free_memory
+            name: Lowest free memory
+          - type: tile
+            entity: binary_sensor.ge_profile_fridge_bridge_subscription_active
+            name: Fridge is pushing
+          - type: tile
+            entity: sensor.ge_profile_fridge_unnamed_erd_change
+            name: Last unnamed change
+          - type: history-graph
+            title: WiFi signal (7 days)
+            hours_to_show: 168
+            entities:
+              - entity: sensor.ge_profile_fridge_bridge_wifi_signal
+                name: RSSI
+
