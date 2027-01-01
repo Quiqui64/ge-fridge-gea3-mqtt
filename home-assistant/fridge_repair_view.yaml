@@ -168,8 +168,14 @@
             entity: binary_sensor.fridge_ice_box_fan_stopped
             name: Freezer fan stopped
           - type: tile
+            entity: sensor.ge_profile_fridge_service_ff_evap_fan_actual_rpm
+            name: Fresh food fan
+          - type: tile
             entity: sensor.ge_profile_fridge_fresh_food_fan_target_speed
             name: Fresh food fan (target)
+          - type: tile
+            entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_actual_rpm
+            name: Ice cabinet fan
           - type: tile
             entity: sensor.ge_profile_fridge_grid_cooling_speed
             name: Cooling demand (0-4)
@@ -183,6 +189,8 @@
                 name: Condenser fan
               - entity: sensor.ge_profile_fridge_freezer_fan_speed
                 name: Freezer fan
+              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_actual_rpm
+                name: Ice cabinet fan
           - type: markdown
             content: >-
               "Stopped" means 0 rpm for 30 min while the fan should run. The

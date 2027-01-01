@@ -202,7 +202,7 @@
               - entity: sensor.ge_profile_fridge_service_filter_replace_indicator_resets
                 name: Filter resets
               - entity: sensor.ge_profile_fridge_service_water_filter_state
-                name: Filter state (0 = good)
+                name: Filter state
               - entity: sensor.ge_profile_fridge_service_water_filter_id
                 name: Filter ID
               - entity: sensor.ge_profile_fridge_service_mode_time_remaining
