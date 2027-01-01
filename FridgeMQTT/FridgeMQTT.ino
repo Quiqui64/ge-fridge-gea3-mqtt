@@ -1,4 +1,4 @@
-// FridgeMQTT V1.121.54
+// FridgeMQTT V1.121.55
 //
 // GE Profile PVD28BYNIFS - local GEA3 bridge to MQTT / Home
 // Assistant. Replaces the ge_home and smarthq cloud integrations (removed
@@ -120,7 +120,7 @@ static const char* DEVICE_NAME         = "GE Profile Fridge";
 static const char* DEVICE_MANUFACTURER = "GE Appliances";
 // The model as the appliance reports it in ERD 0x0001 - WITH the I.
 static const char* DEVICE_MODEL        = "PVD28BYNIFS (local GEA3 bridge)";
-static const char* DEVICE_SW_VERSION   = "1.121.54";
+static const char* DEVICE_SW_VERSION   = "1.121.55";
 
 // tiny_stream_uart sends exactly ONE byte per gea3.loop() call, so an N-byte
 // packet needs N calls. Burst the stack at least this many times per pass to get
@@ -1366,7 +1366,7 @@ static void bridgeMqttPauseForFlash()
 // wifiClient.stop(), not mqtt.disconnect(): disconnect() would WRITE onto the
 // socket that just proved it cannot be written.
 static const uint32_t PUB_STALL_MS = 4000;   // a healthy publish is < 50 ms
-static uint32_t pubStalls = 0;               // diag/publish_stalls
+static uint32_t pubStalls = 0;               // diag/publish_stalls: writes blocked for PUB_STALL_MS
 static uint32_t lastStallMs = 0;   // lets a drop be blamed on a stall
 
 // PUBLISHES REFUSED WHILE MQTT WAS DOWN. Doors, switches and alerts are
@@ -1471,8 +1471,11 @@ static bool timedPublish(const char* topic, const char* payload, bool retained)
   esp_task_wdt_reset();
   rtcStage = savedStage; rtcStageMs = savedMs;
   if(took >= PUB_STALL_MS) {
-    pubStalls++;
-    lastStallMs = millis() ? millis() : 1;
+    // BoundedWiFiClient::write() counts a write it gave up on; count the rest here.
+    if(!lastStallMs || (int32_t)(lastStallMs - t0) < 0) {
+      pubStalls++;
+      lastStallMs = millis() ? millis() : 1;
+    }
     LOG("[PUB] STALL %lu ms on %s - socket closed, will reconnect\n",
         (unsigned long)took, topic);
     return false;
@@ -1497,6 +1500,7 @@ size_t BoundedWiFiClient::write(const uint8_t* buf, size_t size)
       return sent;
     }
     if(millis() - t0 >= PUB_STALL_MS) {   // stalled: the decision timedPublish() makes
+      pubStalls++;                         // any packet, not only a publish (1.121.55)
       lastStallMs = millis() ? millis() : 1;
       stop();
       return sent;
@@ -2111,7 +2115,7 @@ static void discoveryWalk()
   // "Bridge Degraded Mode" (1.121.32) went with the boot-loop guard in 1.121.33;
   // its deleting discRemove went in 1.121.43 (broker clean). Never reuse the id.
   // WiFi signal, published only when it moves 5 dB. publish_stalls counts
-  // publishes that hit PUB_STALL_MS and had their socket closed (since boot).
+  // writes that hit PUB_STALL_MS and had their socket closed (since boot).
   disc("sensor", "rssi", "Bridge WiFi Signal", "diag/rssi",
        "signal_strength", "dBm", "measurement", "diagnostic", "mdi:wifi");
   disc("sensor", "publish_stalls", "Bridge Publish Stalls", "diag/publish_stalls",
@@ -4718,14 +4722,12 @@ static void diagnostics()
   static char lastIp[20] = "";
   publishText("diag/ip", WiFi.localIP().toString().c_str(), lastIp, sizeof(lastIp));
 
-  // Reconnect / reboot diagnostics, on change: reset_reason and boot_count move
-  // once per boot, mqtt_reconnects only on a reconnect.
+  // Reboot diagnostics, on change: they move once per boot. The reconnect and stall
+  // counters go out with publishLinkInfo() below.
   static char    lastResetReason[32] = "";
   static int32_t bootCountShadow  = -1;
-  static int32_t mqttReconnShadow = -1;
   publishText("diag/reset_reason", resetReasonStr, lastResetReason, sizeof(lastResetReason));
   publishNum("diag/boot_count", (int32_t)bootCount, bootCountShadow);
-  publishNum("diag/mqtt_reconnects", (int32_t)mqttReconnects, mqttReconnShadow);
 
   // WiFi signal, sampled every DIAG_MS but PUBLISHED only when it moves
   // RSSI_STEP_DB (it jitters 1-3 dB). WiFi.RSSI() is 0 when not associated - skipped.
@@ -4734,8 +4736,6 @@ static void diagnostics()
   int16_t rssi = (int16_t)WiFi.RSSI();
   if(rssi < 0 && (rssiShadow == UNSET16 || abs((int)rssi - (int)rssiShadow) >= RSSI_STEP_DB))
     publishNum16("diag/rssi", rssi, rssiShadow);
-  static int32_t pubStallShadow = -1;
-  publishNum("diag/publish_stalls", (int32_t)pubStalls, pubStallShadow);
   static int32_t busErrShadow = -1, writeFailShadow = -1;
   publishNum("diag/bus_errors", (int32_t)busErrors, busErrShadow);
   publishNum("diag/writes_failed", (int32_t)writesFailed, writeFailShadow);
@@ -4939,11 +4939,25 @@ static const char* widthName(wifi_second_chan_t s)
 {
   return s == WIFI_SECOND_CHAN_NONE ? "HT20" : "HT40";
 }
+// SENT AGAIN AFTER EVERY CONNECT (1.121.55), changed or not. These values describe a
+// drop, so they are written just when the link is bad: a "1" written into a connection
+// that then died counted as sent, and nothing repeated it (01-01 15:48: 3 drops, HA kept
+// 0). The re-send ring does not cover them: last_drop is too long for a slot, a boot
+// pushes the counters out, and a failed flash ends in a deliberate disconnect. Same value
+// again = no change in HA; not periodic.
+static bool linkInfoStale = false;         // set by mqttConnect()
 static void publishLinkInfo()
 {
   static char    lastDropShadow[176] = "";   // matches lastDropStr
   static char    lastApShadow[64]    = "";   // BSSID, channel and width
-  static int32_t wifiDiscShadow      = -1;
+  static int32_t wifiDiscShadow = -1, reconnShadow = -1, stallShadow = -1;
+  if(linkInfoStale) {
+    linkInfoStale = false;
+    lastDropShadow[0] = '\0';
+    wifiDiscShadow = reconnShadow = stallShadow = -1;
+  }
+  publishNum("diag/mqtt_reconnects", (int32_t)mqttReconnects, reconnShadow);
+  publishNum("diag/publish_stalls", (int32_t)pubStalls, stallShadow);
   publishText("diag/last_drop", lastDropStr, lastDropShadow, sizeof(lastDropShadow));
   publishNum("diag/wifi_disconnects", (int32_t)wifiDisconnects, wifiDiscShadow);
   if(WiFi.isConnected()) {
@@ -5045,6 +5059,7 @@ static void mqttConnect()
     wifiDroppedSinceMqtt = false;
     LOG("[MQTT] last drop: %s\n", lastDropStr);
   }
+  linkInfoStale = true;
   publishLinkInfo();
   publishRadioState();   // TX label + actual dBm, after every (re)connect
 
