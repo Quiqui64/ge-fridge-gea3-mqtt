@@ -15,8 +15,7 @@
               bridge since firmware 1.121.47. Each value is read about every 3 minutes, so a
               valve that opens for a few seconds is often missed. The values and their wording are
               GE's; some names are shortened. **3/4-way valve** here: A = fresh food, B = freezer,
-              D = compressor off (matched against the cooling mode 12-31 to 01-01). A fan target is
-              in the unit its control line shows (RPM or PWM %).
+              D = compressor off (matched against the cooling mode 12-31 to 01-01).
       - type: grid
         cards:
           - type: heading
@@ -126,37 +125,19 @@
             heading: Fans
             heading_style: title
             icon: mdi:fan
-          - type: entities
-            state_color: false
-            entities:
-              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_actual_rpm
-                name: Freezer fan
-              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_target
-                name: Freezer fan target
-              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_control_type
-                name: Freezer fan control
-              - entity: sensor.ge_profile_fridge_service_fz_evap_fan_speed_level_raw
-                name: Freezer fan level (raw)
-              - entity: sensor.ge_profile_fridge_service_ff_evap_fan_actual_rpm
-                name: Fresh food fan
-              - entity: sensor.ge_profile_fridge_service_ff_evap_fan_speed_level_raw
-                name: Fresh food fan level (raw)
-              - entity: sensor.ge_profile_fridge_service_condenser_fan_actual_rpm
-                name: Condenser fan
-              - entity: sensor.ge_profile_fridge_service_condenser_fan_target
-                name: Condenser fan target
-              - entity: sensor.ge_profile_fridge_service_condenser_fan_control_type
-                name: Condenser fan control
-              - entity: sensor.ge_profile_fridge_service_condenser_fan_speed_level_raw
-                name: Condenser fan level (raw)
-              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_actual_rpm
-                name: Ice cabinet fan
-              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_target
-                name: Ice cabinet fan target
-              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_control_type
-                name: Ice cabinet fan control
-              - entity: sensor.ge_profile_fridge_service_ice_cabinet_fan_speed_level_raw
-                name: Ice cabinet fan level (raw)
+          - type: markdown
+            content: |
+              {%- set p = 'sensor.ge_profile_fridge_' -%}
+              {%- macro speed(e) -%}{%- set s = states(p ~ e) -%}{{ ('off' if s | float == 0 else '{:,.0f} rpm'.format(s | float)) if s | is_number else '—' }}{%- endmacro -%}
+              {%- macro asked(e, c) -%}{%- set s = states(p ~ e) -%}{{ ('off' if s | float == 0 else ('{:.0f}% power'.format(s | float) if c and '%' in states(p ~ c) else '{:,.0f} rpm'.format(s | float))) if s | is_number else '—' }}{%- endmacro -%}
+              | Fan | Real speed | Asked for |
+              |---|---|---|
+              | Freezer | {{ speed('service_fz_evap_fan_actual_rpm') }} | {{ asked('service_fz_evap_fan_target', 'service_fz_evap_fan_control_type') }} |
+              | Fresh food | {{ speed('service_ff_evap_fan_actual_rpm') }} | {{ asked('fresh_food_fan_target_speed', '') }} |
+              | Condenser | {{ speed('service_condenser_fan_actual_rpm') }} | {{ asked('service_condenser_fan_target', 'service_condenser_fan_control_type') }} |
+              | Ice cabinet | {{ speed('service_ice_cabinet_fan_actual_rpm') }} | {{ asked('service_ice_cabinet_fan_target', 'service_ice_cabinet_fan_control_type') }} |
+
+              The two columns are read a few minutes apart, so they can differ for a moment after a fan changes speed.
       - type: grid
         cards:
           - type: heading
