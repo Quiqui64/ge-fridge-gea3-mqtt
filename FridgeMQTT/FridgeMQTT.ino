@@ -1,4 +1,4 @@
-// FridgeMQTT V1.121.52
+// FridgeMQTT V1.121.53
 //
 // GE Profile PVD28BYNIFS - local GEA3 bridge to MQTT / Home
 // Assistant. Replaces the ge_home and smarthq cloud integrations (removed
@@ -120,7 +120,7 @@ static const char* DEVICE_NAME         = "GE Profile Fridge";
 static const char* DEVICE_MANUFACTURER = "GE Appliances";
 // The model as the appliance reports it in ERD 0x0001 - WITH the I.
 static const char* DEVICE_MODEL        = "PVD28BYNIFS (local GEA3 bridge)";
-static const char* DEVICE_SW_VERSION   = "1.121.52";
+static const char* DEVICE_SW_VERSION   = "1.121.53";
 
 // tiny_stream_uart sends exactly ONE byte per gea3.loop() call, so an N-byte
 // packet needs N calls. Burst the stack at least this many times per pass to get
@@ -845,7 +845,7 @@ static bool    alertMaskKnown = false;
 static bool    alertRediscoverPending = false;
 static char lastAlertMask[40]      = "";
 static char lastServiceMode[24]  = "";
-static char lastModelInfo[96]      = "";   // sized like onModelInfo()'s buffer
+static char lastModelInfo[112]     = "";   // sized like onModelInfo()'s buffer
 
 static int16_t doorShadow[DOOR_COUNT];
 static bool    doorPresent[DOOR_COUNT];
@@ -2320,20 +2320,45 @@ static void onFzActual(const uint8_t* d, uint8_t len)
   if(plausibleTemp100(v)) publishTemp100("temp/freezer_actual", v, pub.fzActual);
 }
 
+// GE's enum for 0x101D byte 0, all 30 names of GE's 2026-12-16 file (1.121.53).
+// An unlisted value shows its number.
 static const char* refrigeratorModelName(uint8_t v)
 {
+  static char other[16];
   switch(v) {
-    case 0:  return "Bottom Freezer (French Door)";
-    case 1:  return "Bottom Freezer (one door)";
-    case 2:  return "Side-By-Side";
-    case 3:  return "Single Cabinet Fresh Food";
-    case 4:  return "Single Cabinet Freezer";
-    case 5:  return "Top Freezer";
-    case 6:  return "Convertible Drawer - Double Drawer Bottom Freezer";
-    case 7:  return "Convertible Drawer - Quad Door";
-    case 10: return "Dual Zone Wine Chiller";
-    case 11: return "Beverage Center";
-    default: return "Unknown";
+    case 0:   return "Bottom Freezer (French Door)";
+    case 1:   return "Bottom Freezer (one door)";
+    case 2:   return "Side-By-Side";
+    case 3:   return "Single Cabinet Fresh Food";
+    case 4:   return "Single Cabinet Freezer";
+    case 5:   return "Top Freezer";
+    case 6:   return "Convertible Drawer - Double Drawer Bottom Freezer";
+    case 7:   return "Convertible Drawer - Quad Door";
+    case 8:   return "F&P Wine Column";
+    case 9:   return "F&P Columns B";
+    case 10:  return "Dual Zone Wine Chiller";
+    case 11:  return "Beverage Center";
+    case 12:  return "F&P Columns Fresh Food";
+    case 13:  return "F&P Columns Freezer";
+    case 14:  return "F&P 60cm Single Door";
+    case 15:  return "F&P 60cm Multi-Door";
+    case 16:  return "F&P RF605 Platform";
+    case 17:  return "F&P ActiveSmart Freestanding";
+    case 18:  return "F&P ActiveSmart Built In";
+    case 19:  return "Haier Counter Depth Platform";
+    case 20:  return "Convertible Drawer - Single Fresh Food Door With Double Drawer Bottom Freezer";
+    case 21:  return "F&P Under Counter";
+    case 22:  return "F&P 36 Inch MultiDoor";
+    case 23:  return "F&P RF680 Platform";
+    case 24:  return "F&P RB60 Platform";
+    case 25:  return "Double Under Counter Convertible Drawer";
+    case 26:  return "F&P 905 Platform";
+    case 27:  return "Single Cabinet Fresh Food With Deli Pan Under Counter";
+    case 28:  return "Haier HRF590 Platform";
+    case 29:  return "Haier HRF650 SBS Platform";
+    default:
+      snprintf(other, sizeof(other), "Unknown (%u)", (unsigned)v);
+      return other;
   }
 }
 
@@ -2384,7 +2409,7 @@ static void onServiceMode(const uint8_t* d, uint8_t len)
 static void onModelInfo(const uint8_t* d, uint8_t len)
 {
   if(len < 3) return;
-  char buf[96];   // fits the longest model name
+  char buf[112];   // fits the longest model name
   // GE ERD spec 2025 (erdspec_ge_2025, 0x101D): byte 1 = Application ID, byte 2 =
   // Major Configuration Type - not a board version (12-08 review B-2).
   snprintf(buf, sizeof(buf), "%s (app %u, config %u)",
@@ -2574,19 +2599,41 @@ static void onSoundLevel(const uint8_t* d, uint8_t len)
   publishNum16("info/sound_level", d[0], pub.soundLevel);
 }
 
-// GE's own enum for ERD 0x1019, from appliance_api_erd_definitions.json.
+// GE's own enum for ERD 0x1019, every name in appliance_api_erd_definitions.json of
+// 2026-12-16 (1.121.53: 11-21 were missing). An unlisted value shows its number.
 // This appliance reports 0x05 = XWFE, which is what the owner's manual says.
 static const char* filterTypeName(uint8_t v)
 {
+  static char other[16];
   switch(v) {
-    case 0:  return "RPWF";    case 1:  return "RPWFE";
-    case 2:  return "MWF";     case 3:  return "MWFE";
-    case 4:  return "XWF";     case 5:  return "XWFE";
-    case 6:  return "ZWFE";    case 7:  return "ZWFUV";
-    case 8:  return "ZWFPFAS"; case 9:  return "ZWFPLUS";
-    case 10: return "ZWFEC";   case 22: return "MSWF";
-    case 23: return "GSWF";    case 255: return "Feature Unavailable";
-    default: return "Unknown";
+    case 0:   return "RPWF";
+    case 1:   return "RPWFE";
+    case 2:   return "MWF";
+    case 3:   return "MWFE";
+    case 4:   return "XWF";
+    case 5:   return "XWFE";
+    case 6:   return "ZWFE";
+    case 7:   return "ZWFUV";
+    case 8:   return "ZWFPFAS";
+    case 9:   return "ZWFPLUS";
+    case 10:  return "ZWFEC";
+    case 11:  return "ZWFEC1";
+    case 12:  return "ZWFEC2";
+    case 13:  return "ZWFEC3";
+    case 14:  return "ZWFSEN";
+    case 15:  return "ZWFSEN1";
+    case 16:  return "ZWFSEN2";
+    case 17:  return "ZWFSEN3";
+    case 18:  return "ZWFSEN4";
+    case 19:  return "ZWFSEN5";
+    case 20:  return "ZWFSEN6";
+    case 21:  return "ZWFX1";
+    case 22:  return "MSWF";
+    case 23:  return "GSWF";
+    case 255: return "Feature Unavailable";
+    default:
+      snprintf(other, sizeof(other), "Unknown (%u)", (unsigned)v);
+      return other;
   }
 }
 
